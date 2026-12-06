@@ -109,3 +109,17 @@ code {
   padding: 4px 8px;
   background: var(--code-bg);
 }
+
+/* ── 모바일 앱처럼 화면 고정 ──────────────────────────────
+   iOS Safari는 입력칸 글자가 16px보다 작으면 누를 때 화면을 확대한다.
+   핀치 줌은 index.html의 viewport에서 막고, 입력칸은 16px 이상을 유지한다. */
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+input:not([type='checkbox']):not([type='radio']),
+textarea,
+select {
+  font-size: 16px !important;
+  max-width: 100%;
+}

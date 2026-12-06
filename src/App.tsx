@@ -1103,6 +1103,74 @@ const toLocalDateKey = (value: any): string => {
   return `${y}-${mo}-${da}`;
 };
 
+// 오늘 날짜(로컬 KST 기준) — UTC로 변환하면 오전 9시 이전에 하루 전날이 되므로 toLocalDateKey를 쓴다
+const todayLocalKey = (): string => toLocalDateKey(new Date());
+
+// 별점은 0.5점 단위 — 저장·표시 전에 0~5 범위의 0.5 배수로 맞춘다
+const normalizeRating = (value: any): number => {
+  const n = Number(value);
+  if (!isFinite(n)) return 0;
+  return Math.round(Math.max(0, Math.min(5, n)) * 2) / 2;
+};
+
+// 4 → '4', 4.5 → '4.5'
+const formatRatingValue = (value: any): string => {
+  const n = normalizeRating(value);
+  return Number.isInteger(n) ? String(n) : n.toFixed(1);
+};
+
+// 화면용 별점 — 0.5점은 별을 반만 채워 보여준다
+const StarRow = ({
+  value,
+  size = 13,
+  className = '',
+  emptyClassName = 'text-[#DCD8CF]',
+  fillClassName = 'text-[#7B5E43]'
+}: any) => {
+  const rating = normalizeRating(value);
+  return (
+    <span
+      className={`inline-flex items-center gap-[1px] leading-none ${className}`}
+      style={{ fontSize: `${size}px` }}
+      role="img"
+      aria-label={`별점 ${formatRatingValue(rating)}점`}
+    >
+      {[1, 2, 3, 4, 5].map(star => {
+        const fill = Math.max(0, Math.min(1, rating - (star - 1)));
+        return (
+          <span key={star} className="relative inline-block leading-none">
+            <span className={emptyClassName}>★</span>
+            <span
+              className={`absolute inset-y-0 left-0 overflow-hidden whitespace-nowrap leading-none ${fillClassName}`}
+              style={{ width: `${fill * 100}%` }}
+            >
+              ★
+            </span>
+          </span>
+        );
+      })}
+    </span>
+  );
+};
+
+// 독서 노트(HTML)를 영수증에 담을 수 있는 평문으로 — 문단·줄바꿈을 살린다
+const htmlToPlainText = (html: any): string => {
+  if (!html) return '';
+  let text = String(html);
+  text = text.replace(/<\s*br\s*\/?>/gi, '\n');
+  text = text.replace(/<\/(p|div|li|h[1-6]|blockquote|tr)>/gi, '\n');
+  text = text.replace(/<[^>]*>/g, '');
+  text = text
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#0*39;/gi, "'")
+    .replace(/&#x27;/gi, "'")
+    .replace(/&amp;/gi, '&');
+  return text.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+};
+
 // 책탑 정렬 기준 날짜: 완독일(endDate) 우선, 없으면 등록일(createdAt)의 로컬 날짜
 const bookStackDateKey = (book: any): string => {
   return toLocalDateKey(book?.endDate) || toLocalDateKey(book?.createdAt);
@@ -1454,7 +1522,7 @@ const DeskView = ({ books, onSelect, user, setTab, onAdd }: any) => {
       status: 'abandoned',
       currentPage: Number(currentPage) || 0,
       abandonReason: reason || '잠시 덮어둠',
-      endDate: new Date().toISOString().split('T')[0]
+      endDate: todayLocalKey()
     }, { merge: true });
     setAbandonModal(null);
     setTab('tower');
@@ -1466,7 +1534,7 @@ const DeskView = ({ books, onSelect, user, setTab, onAdd }: any) => {
     const bookRef = doc(db, 'users', user.uid, 'books', book.id);
     await setDoc(bookRef, {
       status: 'finished',
-      endDate: new Date().toISOString().split('T')[0]
+      endDate: todayLocalKey()
     }, { merge: true });
     setTab('tower');
   };
@@ -1917,7 +1985,7 @@ const WishlistView = ({ books, user, onSelect, setTab, onAdd }: any) => {
       await setDoc(doc(db, 'users', user.uid, 'books', book.id), {
         status: 'reading',
         currentPage: 0,
-        startDate: new Date().toISOString().split('T')[0]
+        startDate: todayLocalKey()
       }, { merge: true });
       setTab('desk');
     } catch (e) {
@@ -2123,8 +2191,8 @@ const BookAddFormView = ({ user, initialBook, defaultStatus = 'reading', onSaved
     pageCount: initialBook?.pageCount || 280,
     spineColor: getRandomColor(),
     textColor: '#FFFFFF',
-    startDate: new Date().toISOString().split('T')[0],
-    endDate: new Date().toISOString().split('T')[0],
+    startDate: todayLocalKey(),
+    endDate: todayLocalKey(),
     thumbnail: initialBook?.thumbnail || null
   });
 
@@ -2152,7 +2220,7 @@ const BookAddFormView = ({ user, initialBook, defaultStatus = 'reading', onSaved
     setIsSaving(true);
     try {
       const newBookRef = doc(collection(db, 'users', user.uid, 'books'));
-      const today = new Date().toISOString().split('T')[0];
+      const today = todayLocalKey();
       const base: any = {
         ...bookData,
         id: newBookRef.id,
@@ -2474,25 +2542,27 @@ type ReceiptCanvasInput = {
   book: any;
   rating: number;
   review: string;
+  noteText?: string;
   dateLabel: string;
   formats: string[];
   cover: HTMLImageElement | null;
 };
 
 // 영수증을 화면과 같은 내용으로 캔버스에 직접 그린다 (DOM 캡처 라이브러리 없이 동작)
-const buildReceiptCanvas = ({ book, rating, review, dateLabel, formats, cover }: ReceiptCanvasInput): HTMLCanvasElement => {
+const buildReceiptCanvas = ({ book, rating, review, noteText = '', dateLabel, formats, cover }: ReceiptCanvasInput): HTMLCanvasElement => {
   const W = 760;
   const PAD = 56;
   const innerW = W - PAD * 2;
   const coverW = 150;
   const coverH = 214;
+  const WORK_H = 2600;
   const work = document.createElement('canvas');
   work.width = W * 2;
-  work.height = 1600 * 2;
+  work.height = WORK_H * 2;
   const ctx = work.getContext('2d') as CanvasRenderingContext2D;
   ctx.scale(2, 2);
   ctx.fillStyle = '#FFFDF9';
-  ctx.fillRect(0, 0, W, 1600);
+  ctx.fillRect(0, 0, W, WORK_H);
 
   const setFont = (size: number, weight = '400') => {
     ctx.font = `${weight} ${size}px ${RECEIPT_FONT}`;
@@ -2514,7 +2584,15 @@ const buildReceiptCanvas = ({ book, rating, review, dateLabel, formats, cover }:
   const authorLines = wrapCanvasText(ctx, book?.authors || '저자 미상', innerW).slice(0, 2);
   const reviewText = (review || '').trim();
   setFont(14);
-  const reviewLines = reviewText ? wrapCanvasText(ctx, `“${reviewText}”`, innerW - 40).slice(0, 8) : [];
+  const reviewLines = reviewText ? wrapCanvasText(ctx, `“${reviewText}”`, innerW - 40).slice(0, 14) : [];
+  // 독서 노트 — 길면 30줄까지 담고 넘치면 말줄임
+  const notePlain = (noteText || '').trim();
+  setFont(13);
+  const noteWrapAll = notePlain ? wrapCanvasText(ctx, notePlain, innerW - 40) : [];
+  const NOTE_MAX_LINES = 30;
+  const noteLines = noteWrapAll.length > NOTE_MAX_LINES
+    ? [...noteWrapAll.slice(0, NOTE_MAX_LINES - 1), `${noteWrapAll[NOTE_MAX_LINES - 1]} …`]
+    : noteWrapAll;
   const sourceText = formats.length > 0 ? formats.join(' · ') : '—';
   setFont(13.5, '500');
   const sourceLines = wrapCanvasText(ctx, sourceText, innerW - 120).slice(0, 2);
@@ -2581,7 +2659,7 @@ const buildReceiptCanvas = ({ book, rating, review, dateLabel, formats, cover }:
   y += 30;
 
   // SOURCE · RATING
-  const safeRating = Math.max(0, Math.min(5, Number(rating) || 0));
+  const safeRating = normalizeRating(rating);
   ctx.textAlign = 'left';
   setFont(11, '500');
   ctx.fillStyle = '#8D938C';
@@ -2595,13 +2673,37 @@ const buildReceiptCanvas = ({ book, rating, review, dateLabel, formats, cover }:
   setFont(11, '500');
   ctx.fillStyle = '#8D938C';
   ctx.fillText('RATING', PAD, y);
-  ctx.textAlign = 'right';
+  if (safeRating > 0) {
+    const labelW = ctx.measureText('RATING').width;
+    setFont(11, '600');
+    ctx.fillStyle = '#7B5E43';
+    ctx.fillText(`${formatRatingValue(safeRating)}점`, PAD + labelW + 7, y);
+  }
+  // 별 5개 — 0.5점은 별을 반만 칠해 화면과 같게 그린다
   setFont(15, '600');
-  ctx.fillStyle = '#7B5E43';
-  ctx.fillText('★'.repeat(safeRating) + '☆'.repeat(5 - safeRating), W - PAD, y + 1);
+  const starW = ctx.measureText('★').width;
+  const starGap = 2.5;
+  const starTotalW = starW * 5 + starGap * 4;
+  let starX = W - PAD - starTotalW;
+  ctx.textAlign = 'left';
+  for (let star = 1; star <= 5; star++) {
+    const fill = Math.max(0, Math.min(1, safeRating - (star - 1)));
+    ctx.fillStyle = '#DCD8CF';
+    ctx.fillText('★', starX, y + 1);
+    if (fill > 0) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(starX, y - 16, starW * fill + 0.4, 22);
+      ctx.clip();
+      ctx.fillStyle = '#7B5E43';
+      ctx.fillText('★', starX, y + 1);
+      ctx.restore();
+    }
+    starX += starW + starGap;
+  }
   y += 26;
 
-  // 한줄평
+  // 한줄평 — 줄바꿈을 살리고 가운데로 모아 그린다
   if (reviewLines.length > 0) {
     dashed(y);
     y += 26;
@@ -2610,13 +2712,32 @@ const buildReceiptCanvas = ({ book, rating, review, dateLabel, formats, cover }:
     ctx.fillStyle = '#A2A79F';
     ctx.fillText('ONE-LINE REVIEW', PAD, y);
     y += 12;
-    const boxHeight = reviewLines.length * 21 + 20;
+    const boxHeight = reviewLines.length * 22 + 22;
     ctx.fillStyle = '#F8F6F0';
     ctx.fillRect(PAD, y, innerW, boxHeight);
     ctx.fillStyle = '#3A403A';
     setFont(14);
-    reviewLines.forEach((line, i) => ctx.fillText(line, PAD + 18, y + 24 + i * 21));
+    ctx.textAlign = 'center';
+    reviewLines.forEach((line, i) => ctx.fillText(line, W / 2, y + 25 + i * 22));
     y += boxHeight + 26;
+  }
+
+  // 독서 노트(AI 정리·내 기록) — 켰을 때만 담긴다
+  if (noteLines.length > 0) {
+    dashed(y);
+    y += 26;
+    ctx.textAlign = 'left';
+    setFont(10, '500');
+    ctx.fillStyle = '#A2A79F';
+    ctx.fillText('READING NOTE', PAD, y);
+    y += 12;
+    const noteBoxHeight = noteLines.length * 20 + 22;
+    ctx.fillStyle = '#F8F6F0';
+    ctx.fillRect(PAD, y, innerW, noteBoxHeight);
+    ctx.fillStyle = '#3A403A';
+    setFont(13);
+    noteLines.forEach((line, i) => ctx.fillText(line, PAD + 18, y + 24 + i * 20));
+    y += noteBoxHeight + 26;
   }
 
   // 푸터
@@ -2684,7 +2805,34 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
   const [imageNotice, setImageNotice] = useState('');
   const editorRef = useRef<HTMLDivElement>(null);
   const isAbandoned = book.status === 'abandoned';
-  const receiptRating = Math.max(0, Math.min(5, Math.round(Number(rating)) || 0));
+  const receiptRating = normalizeRating(rating);
+  // 영수증에 담을 요소 — 한줄평/독서 노트를 켜고 끌 수 있다(선택은 이 기기에 기억)
+  const [includeReview, setIncludeReview] = useState(() => localStorage.getItem('receipt_include_review') !== '0');
+  const [includeNote, setIncludeNote] = useState(() => localStorage.getItem('receipt_include_note') === '1');
+  const [toast, setToast] = useState('');
+  const toastTimer = useRef<any>(null);
+  // 독서 노트(AI 정리·내 기록) 평문 — 노트 에디터의 현재 내용을 우선한다
+  const noteText = htmlToPlainText(noteHtml);
+
+  const toggleReceiptPart = (part: 'review' | 'note') => {
+    if (part === 'review') {
+      setIncludeReview(prev => {
+        localStorage.setItem('receipt_include_review', prev ? '0' : '1');
+        return !prev;
+      });
+    } else {
+      setIncludeNote(prev => {
+        localStorage.setItem('receipt_include_note', prev ? '0' : '1');
+        return !prev;
+      });
+    }
+  };
+
+  const showToast = (message: string) => {
+    setToast(message);
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(''), 2200);
+  };
 
   const toggleReadFormat = (option: string) =>
     setReadFormats(prev => prev.includes(option) ? prev.filter(v => v !== option) : [...prev, option]);
@@ -2696,7 +2844,7 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
     try {
       const currentHtml = editorRef.current ? editorRef.current.innerHTML : noteHtml;
       await setDoc(doc(db, 'users', user.uid, 'books', book.id), {
-        noteHtml: currentHtml, rating, review, startDate,
+        noteHtml: currentHtml, rating: normalizeRating(rating), review, startDate,
         status: 'reading', endDate: ''
       }, { merge: true });
       setNoteHtml(currentHtml);
@@ -2721,13 +2869,15 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
       const currentHtml = editorRef.current ? editorRef.current.innerHTML : noteHtml;
       const bookRef = doc(db, 'users', user.uid, 'books', book.id);
       await setDoc(bookRef, {
-        noteHtml: currentHtml, rating, review, startDate, endDate, readFormat: readFormats,
+        noteHtml: currentHtml, rating: normalizeRating(rating), review, startDate, endDate, readFormat: readFormats,
         wishMemo: wishMemo.trim().slice(0, WISH_MEMO_MAX)
       }, { merge: true });
 
       setNoteHtml(currentHtml);
       setIsSaved(true);
-      setTimeout(() => { setIsSaved(false); onClose(); }, 700);
+      // 저장해도 보던 화면에 그대로 머문다 — 완료 안내만 잠깐 보여준다
+      showToast('기록을 저장했어요');
+      setTimeout(() => setIsSaved(false), 1800);
     } catch (e) {
       console.error(e);
       alert("기록 저장 중 오류가 발생했습니다.");
@@ -2743,7 +2893,13 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
       const dateLabel = receiptDateLabel(book, endDate, startDate);
       const cover = coverFailed ? null : await loadCoverForCanvas(book.thumbnail);
       const draw = (withCover: HTMLImageElement | null) => buildReceiptCanvas({
-        book, rating, review, dateLabel, formats: readFormats, cover: withCover
+        book,
+        rating: receiptRating,
+        review: includeReview ? review : '',
+        noteText: includeNote ? noteText : '',
+        dateLabel,
+        formats: readFormats,
+        cover: withCover
       });
 
       let blob = await canvasToPngBlob(draw(cover));
@@ -2817,7 +2973,13 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
         {tabItems.map(t => (
           <button
             key={t.key}
-            onClick={() => setActiveTab(t.key)}
+            onClick={() => {
+              // 노트 탭을 떠날 때 적던 내용을 노트 상태에 반영 — 영수증·AI가 최신 노트를 쓴다
+              if (activeTab === 'note' && editorRef.current) {
+                setNoteHtml(editorRef.current.innerHTML);
+              }
+              setActiveTab(t.key);
+            }}
             className={`flex-1 py-2 text-[11px] rounded-lg transition-all cursor-pointer ${activeTab === t.key ? 'bg-white text-[#1E2320] font-semibold shadow-[0_1px_2px_rgba(30,35,32,0.08)]' : 'text-[#8D938C] font-medium hover:text-[#6E746D]'}`}
           >
             {t.label}
@@ -2856,30 +3018,62 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
         {activeTab === 'info' && (
           <div className="bg-white p-6 rounded-2xl border border-[#EAE6DF] space-y-5">
             <div>
-              <label className="block text-[11px] font-medium text-[#6E746D] mb-2">별점</label>
-              <div className="flex gap-0.5 items-center">
-                {[1, 2, 3, 4, 5].map((star) => (
+              <div className="flex items-baseline justify-between mb-2">
+                <label className="block text-[11px] font-medium text-[#6E746D]">
+                  별점 <span className="text-[#A2A79F] font-normal">(별의 왼쪽 절반을 누르면 0.5점)</span>
+                </label>
+                {rating > 0 && (
                   <button
-                    key={star}
                     type="button"
-                    onClick={() => setRating(star)}
-                    className={`text-2xl leading-none cursor-pointer focus:outline-none transition-colors ${rating >= star ? 'text-[#7B5E43]' : 'text-[#DCD8CF]'}`}
+                    onClick={() => setRating(0)}
+                    className="text-[10px] text-[#A2A79F] hover:text-[#6E746D] underline underline-offset-2 cursor-pointer transition-colors"
                   >
-                    ★
+                    지우기
                   </button>
-                ))}
-                <span className="ml-2 text-[11px] font-semibold text-[#6E746D] tabular-nums">{rating}점</span>
+                )}
+              </div>
+              <div className="flex gap-0.5 items-center">
+                {[1, 2, 3, 4, 5].map((star) => {
+                  const fill = Math.max(0, Math.min(1, normalizeRating(rating) - (star - 1)));
+                  return (
+                    <span key={star} className="relative inline-block text-2xl leading-none select-none">
+                      <span className="text-[#DCD8CF]">★</span>
+                      <span
+                        className="absolute inset-y-0 left-0 overflow-hidden whitespace-nowrap text-[#7B5E43]"
+                        style={{ width: `${fill * 100}%` }}
+                      >
+                        ★
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={`${star - 0.5}점`}
+                        onClick={() => setRating(star - 0.5)}
+                        className="absolute inset-y-0 left-0 w-1/2 cursor-pointer focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        aria-label={`${star}점`}
+                        onClick={() => setRating(star)}
+                        className="absolute inset-y-0 right-0 w-1/2 cursor-pointer focus:outline-none"
+                      />
+                    </span>
+                  );
+                })}
+                <span className="ml-2 text-[11px] font-semibold text-[#6E746D] tabular-nums">{formatRatingValue(rating)}점</span>
               </div>
             </div>
 
             <div>
-              <label className="block text-[11px] font-medium text-[#6E746D] mb-2">한줄평</label>
-              <input
-                type="text"
+              <label className="block text-[11px] font-medium text-[#6E746D] mb-2">
+                한줄평 <span className="text-[#A2A79F] font-normal">(영수증에 그대로 담겨요 · 여러 줄 가능)</span>
+              </label>
+              <textarea
                 value={review}
                 onChange={e => setReview(e.target.value)}
                 placeholder="이 책을 한 줄로 요약한다면?"
-                className="w-full p-3 bg-[#FAF9F6] border border-[#EAE6DF] rounded-lg text-[13px] focus:outline-none focus:border-[#4F6354] focus:bg-white"
+                rows={3}
+                maxLength={600}
+                className="w-full p-3 bg-[#FAF9F6] border border-[#EAE6DF] rounded-lg text-[13px] leading-relaxed resize-y focus:outline-none focus:border-[#4F6354] focus:bg-white placeholder:text-[#B5B9B2]"
               />
             </div>
 
@@ -2981,6 +3175,36 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
 
         {activeTab === 'receipt' && (
           <div className="space-y-3">
+            {/* 영수증에 담을 요소 고르기 */}
+            <div className="max-w-sm mx-auto bg-white border border-[#EAE6DF] rounded-xl px-4 py-3 space-y-2">
+              <p className="text-[10px] tracking-[0.1em] text-[#A2A79F]">영수증에 담을 항목</p>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => toggleReceiptPart('review')}
+                  aria-pressed={includeReview}
+                  className={`text-[11px] px-3 py-1.5 rounded-full border transition-colors cursor-pointer ${includeReview ? 'bg-[#F4F6F3] border-[#C9D2C8] text-[#4F6354] font-semibold' : 'bg-white border-[#EAE6DF] text-[#A2A79F]'}`}
+                >
+                  {includeReview ? '✓ ' : ''}한줄평
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleReceiptPart('note')}
+                  aria-pressed={includeNote}
+                  disabled={!noteText}
+                  title={noteText ? undefined : '독서 노트가 비어 있어요'}
+                  className={`text-[11px] px-3 py-1.5 rounded-full border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${includeNote ? 'bg-[#FBF9F4] border-[#EADFD0] text-[#7B5E43] font-semibold' : 'bg-white border-[#EAE6DF] text-[#A2A79F]'}`}
+                >
+                  {includeNote ? '✓ ' : ''}독서 노트
+                </button>
+              </div>
+              <p className="text-[10px] text-[#A2A79F] leading-relaxed">
+                {noteText
+                  ? '고른 항목이 영수증 화면과 PNG 이미지에 함께 담겨요.'
+                  : '독서 노트를 적어 두면 영수증에 함께 담을 수 있어요.'}
+              </p>
+            </div>
+
             <div className="bg-white p-6 max-w-sm mx-auto rounded-xl border border-dashed border-[#DCD8CF] text-[11px] space-y-3 tabular-nums shadow-[0_1px_2px_rgba(30,35,32,0.03)]">
               <div className="text-center border-b border-dashed border-[#DCD8CF] pb-3">
                 <h4 className="font-semibold text-[12px] tracking-[0.18em] text-[#1E2320]">READING RECEIPT</h4>
@@ -3021,15 +3245,29 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
                 </span>
               </div>
 
-              <div className="border-t border-dashed border-[#E6E2DA] pt-2 flex justify-between font-semibold text-[#1E2320]">
+              <div className="border-t border-dashed border-[#E6E2DA] pt-2 flex justify-between items-center font-semibold text-[#1E2320]">
                 <span className="tracking-[0.1em]">RATING</span>
-                <span className="text-[#7B5E43]">{'★'.repeat(receiptRating)}{'☆'.repeat(5 - receiptRating)}</span>
+                <span className="flex items-center gap-1.5">
+                  {receiptRating > 0 && <span className="text-[10px] text-[#8D938C] tabular-nums">{formatRatingValue(receiptRating)}점</span>}
+                  <StarRow value={receiptRating} size={14} />
+                </span>
               </div>
 
-              {review && (
+              {includeReview && review.trim() && (
                 <div className="border-t border-dashed border-[#E6E2DA] pt-2">
                   <span className="text-[9px] text-[#A2A79F] block mb-1 tracking-[0.1em]">ONE-LINE REVIEW</span>
-                  <p className="italic bg-[#FAF9F6] p-2 rounded text-[#3A403A]">{review}</p>
+                  <p className="italic bg-[#FAF9F6] p-2 rounded text-[#3A403A] text-center whitespace-pre-line leading-relaxed">
+                    {review.trim()}
+                  </p>
+                </div>
+              )}
+
+              {includeNote && noteText && (
+                <div className="border-t border-dashed border-[#E6E2DA] pt-2">
+                  <span className="text-[9px] text-[#A2A79F] block mb-1 tracking-[0.1em]">READING NOTE</span>
+                  <p className="bg-[#FAF9F6] p-2 rounded text-[#3A403A] whitespace-pre-line leading-[1.75]">
+                    {noteText}
+                  </p>
                 </div>
               )}
 
@@ -3050,10 +3288,23 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
               <p className="text-[10px] text-[#A2A79F] text-center leading-relaxed">
                 {imageNotice || '표지 이미지를 불러올 수 없으면 표지 없이 저장돼요.'}
               </p>
+              <p className="text-[10px] text-[#A2A79F] text-center leading-relaxed">
+                긴 노트는 이미지에 30줄까지 담기고, 넘는 부분은 말줄임돼요.
+              </p>
             </div>
           </div>
         )}
       </div>
+
+      {/* 저장 완료 안내 — 화면을 옮기지 않고 잠깐 떠 있었다 사라진다 */}
+      {toast && (
+        <div className="fixed left-1/2 -translate-x-1/2 bottom-6 z-50 pointer-events-none">
+          <div className="flex items-center gap-2 bg-[#1E2320]/92 text-white text-[11.5px] font-medium px-4 py-2.5 rounded-full shadow-lg backdrop-blur-sm">
+            <CheckCircle2 className="w-3.5 h-3.5 text-[#C9D8C6]" />
+            {toast}
+          </div>
+        </div>
+      )}
     </div>
   );
 };
@@ -3062,10 +3313,19 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
 const AIChatView = ({ apiKey, book, noteHtml, review, nickname, onApplyToNote }: any) => {
   const readerName = (nickname || '').trim() || NEUTRAL_NICKNAME;
   const readerCall = honorificName(readerName);
-  const [messages, setMessages] = useState<any[]>([{
-    role: 'model',
-    content: `안녕하세요! ${readerName}의 서재지기예요. "${book.title}"에 대해 도란도란 이야기를 나눠볼까요? 어떤 문장이 가장 마음에 남으셨나요?`
-  }]);
+  const savedNote = htmlToPlainText(noteHtml);
+  const savedReview = String(review || '').replace(/\s+/g, ' ').trim();
+  // 첫 질문 — 적어둔 문장이 있으면 그 문장에서, 없으면 한줄평에서, 둘 다 없으면 부담 없는 한마디로 시작
+  const openingMessage = (() => {
+    const head = `안녕하세요! ${readerName}의 서재지기예요. "${book.title}"에 대해 도란도란 이야기를 나눠볼까요? `;
+    if (savedNote) return `${head}적어 둔 문장 중에 가장 마음에 남은 구절이 있나요? 어느 대목이 끌리셨는지 들려주세요.`;
+    if (savedReview) {
+      const shortReview = savedReview.length > 60 ? `${savedReview.slice(0, 60)}…` : savedReview;
+      return `${head}한줄평에 ‘${shortReview}’라고 남겨 주셨네요. 그렇게 느끼신 까닭이 궁금해요. 어떤 장면이 그 마음을 남겼어요?`;
+    }
+    return `${head}어떤 생각을 하셨어요? 한 문장이어도 좋으니 편하게 들려주세요.`;
+  })();
+  const [messages, setMessages] = useState<any[]>([{ role: 'model', content: openingMessage }]);
   const [input, setInput] = useState('');
   const [isTyping, setIsTyping] = useState(false);
   const [isSummarizing, setIsSummarizing] = useState(false);
@@ -3082,8 +3342,13 @@ const AIChatView = ({ apiKey, book, noteHtml, review, nickname, onApplyToNote }:
     setInput('');
     setIsTyping(true);
 
-    const cleanNote = (noteHtml || '').replace(/<[^>]*>?/gm, '');
-    const contextPrompt = `너는 ${readerName}의 서재지기로서 "${book.title}" (저자: ${book.authors})로 따뜻하고 깊이 있는 독서 모임을 진행하는 파트너야. 상대는 '${readerCall}'이라고 부르고, 매 문장마다 이름을 되풀이하지는 마. 상대가 적어둔 독서 노트: "${cleanNote}", 한줄평: "${review}". 이 맥락을 바탕으로 다정하고 사려 깊게 1~2문장으로 답하며 생각을 물어봐줘. 상대의 말: ${input}`;
+    const cleanNote = savedNote;
+    const contextPrompt = [
+      `너는 ${readerName}의 서재지기로서 "${book.title}" (저자: ${book.authors})로 따뜻하고 깊이 있는 독서 모임을 진행하는 파트너야. 상대는 '${readerCall}'이라고 부르고, 매 문장마다 이름을 되풀이하지는 마.`,
+      `상대가 적어둔 독서 노트: "${cleanNote}", 한줄평: "${savedReview}".`,
+      `[말투 — 반드시 지킬 것] 상대가 반말로 말해도 너는 언제나 다정한 존댓말(해요체)만 써. '~야', '~지', '~해', '~잖아', '~거든' 같은 반말 어미는 절대 쓰지 말고 '~예요', '~요', '~까요', '~네요'로 문장을 맺어. 상대 말투를 따라가지 말고 존댓말을 유지해.`,
+      `이 맥락을 바탕으로 다정하고 사려 깊게 1~2문장으로 답하며 생각을 물어봐줘. 상대의 말: ${input}`
+    ].join('\n');
 
     const res = await callGeminiAPI(contextPrompt, apiKey, null, messages.slice(1));
     setMessages(prev => [...prev, { role: 'model', content: res || '네트워크나 API 설정을 확인해주세요.' }]);
@@ -3289,6 +3554,14 @@ const RecordView = ({ books, onSelect }: any) => {
     return sum + (Number(b.pageCount) || 280);
   }, 0);
 
+  // 평균 별점 — 별점을 남긴 완독·중단 책만 기준(0.5점 단위 그대로 평균)
+  const ratedBooks = books.filter((b: any) =>
+    (b.status === 'finished' || b.status === 'abandoned') && normalizeRating(b.rating) > 0
+  );
+  const averageRating = ratedBooks.length > 0
+    ? ratedBooks.reduce((sum: number, b: any) => sum + normalizeRating(b.rating), 0) / ratedBooks.length
+    : 0;
+
   const periodOptions: { key: 'all' | 'month' | 'lastMonth' | 'year'; label: string }[] = [
     { key: 'all', label: '전체' },
     { key: 'month', label: '이번 달' },
@@ -3330,12 +3603,26 @@ const RecordView = ({ books, onSelect }: any) => {
         </div>
       </div>
 
-      <div className="bg-white p-5 rounded-xl border border-[#EAE6DF] flex justify-between items-center">
+      <div className="bg-white p-5 rounded-xl border border-[#EAE6DF] grid grid-cols-3 gap-3 items-start">
         <div>
           <p className="text-[10px] text-[#A2A79F] tracking-[0.1em]">서재 전체 누적 독서량</p>
           <p className="text-[20px] font-semibold text-[#1E2320] mt-1 tabular-nums">
             {totalPagesRead.toLocaleString()}쪽
           </p>
+        </div>
+        <div className="text-center">
+          <p className="text-[10px] text-[#A2A79F] tracking-[0.1em]">평균 별점</p>
+          {ratedBooks.length > 0 ? (
+            <div className="mt-1 flex flex-col items-center gap-1">
+              <p className="text-[16px] font-semibold text-[#7B5E43] tabular-nums leading-none">
+                {formatRatingValue(Math.round(averageRating * 10) / 10)}점
+              </p>
+              <StarRow value={Math.round(averageRating * 2) / 2} size={11} />
+              <p className="text-[9.5px] text-[#A2A79F] tabular-nums">{ratedBooks.length}권 기준</p>
+            </div>
+          ) : (
+            <p className="text-[16px] font-semibold text-[#B5B9B2] mt-1">—</p>
+          )}
         </div>
         <div className="text-right">
           <p className="text-[10px] text-[#A2A79F] tracking-[0.1em]">책탑 높이</p>
@@ -3401,9 +3688,10 @@ const RecordView = ({ books, onSelect }: any) => {
                     <span className={`text-[9.5px] font-semibold px-2 py-0.5 rounded-md whitespace-nowrap ${b.status === 'finished' ? 'bg-[#F4F6F3] text-[#4F6354]' : 'bg-[#F7F6F2] text-[#9A9F97]'}`}>
                       {statusLabel(b.status)}
                     </span>
-                    {Number(b.rating) > 0 && (
-                      <span className="text-[9.5px] text-[#7B5E43] tracking-tight">
-                        {'★'.repeat(Math.max(0, Math.min(5, Math.round(Number(b.rating)) || 0)))}
+                    {normalizeRating(b.rating) > 0 && (
+                      <span className="flex items-center gap-1">
+                        <StarRow value={b.rating} size={9.5} />
+                        <span className="text-[9px] text-[#A2A79F] tabular-nums">{formatRatingValue(b.rating)}</span>
                       </span>
                     )}
                   </div>
