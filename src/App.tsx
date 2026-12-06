@@ -3615,7 +3615,7 @@ const RecordView = ({ books, onSelect }: any) => {
           {ratedBooks.length > 0 ? (
             <div className="mt-1 flex flex-col items-center gap-1">
               <p className="text-[16px] font-semibold text-[#7B5E43] tabular-nums leading-none">
-                {formatRatingValue(Math.round(averageRating * 10) / 10)}점
+                {averageRating.toFixed(1)}점
               </p>
               <StarRow value={Math.round(averageRating * 2) / 2} size={11} />
               <p className="text-[9.5px] text-[#A2A79F] tabular-nums">{ratedBooks.length}권 기준</p>
