@@ -670,6 +670,11 @@ export default function App() {
         .soft-scroll::-webkit-scrollbar { width: 6px; }
         .soft-scroll::-webkit-scrollbar-thumb { background: #DCD8CF; border-radius: 999px; }
         .soft-scroll::-webkit-scrollbar-track { background: transparent; }
+
+        /* 읽을 책 메모 미리보기 — 카드에서는 두세 줄까지만 보이고 나머지는 말아둔다 */
+        .memo-clamp { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }
+        .memo-clamp-2 { -webkit-line-clamp: 2; }
+        .memo-clamp-3 { -webkit-line-clamp: 3; }
       `}</style>
 
       {!user && (
@@ -1518,7 +1523,7 @@ const DeskView = ({ books, onSelect, user, setTab, onAdd }: any) => {
                     <h3 className="font-semibold text-[14px] truncate mb-1 text-[#1E2320]">{book.title}</h3>
                     <p className="text-[11px] text-[#8D938C] truncate mb-2.5">{book.authors} · {book.publisher}</p>
                     {book.wishMemo && (
-                      <p className="text-[10.5px] leading-relaxed text-[#7B5E43] bg-[#FBF9F4] border-l-2 border-[#EADFD0] rounded-r-md pl-2.5 pr-2 py-1.5 mb-3 line-clamp-2 whitespace-pre-line">
+                      <p className="text-[10.5px] leading-relaxed text-[#7B5E43] bg-[#FBF9F4] border-l-2 border-[#EADFD0] rounded-r-md pl-2.5 pr-2 py-1.5 mb-3 memo-clamp memo-clamp-2 whitespace-pre-line">
                         {book.wishMemo}
                       </p>
                     )}
@@ -2005,7 +2010,7 @@ const WishlistView = ({ books, user, onSelect, setTab, onAdd }: any) => {
                       </span>
                     )}
                     {book.wishMemo && (
-                      <p className="mt-2 text-[11.5px] leading-[1.7] text-[#5A6059] bg-[#FBF9F4] border-l-2 border-[#E3DCCE] rounded-r-md pl-2.5 pr-2.5 py-2 whitespace-pre-line line-clamp-3">
+                      <p className="mt-2 text-[11.5px] leading-[1.7] text-[#5A6059] bg-[#FBF9F4] border-l-2 border-[#E3DCCE] rounded-r-md pl-2.5 pr-2.5 py-2 whitespace-pre-line memo-clamp memo-clamp-3">
                         {book.wishMemo}
                       </p>
                     )}
