@@ -75,6 +75,10 @@ const READ_SOURCE_OPTIONS = ['밀리의 서재', '도서관', '소장', '리디�
 const READ_FORMAT_OPTIONS = ['이북', '오디오북', '종이책'];
 const CUSTOM_SOURCE_LABEL = '직접 입력';
 
+// '읽을 책' 메모 — 왜 이 책을 읽고 싶었는지 한두 줄 (선택 입력)
+const WISH_MEMO_MAX = 200;
+const wishMemoOf = (book: any): string => String(book?.wishMemo || '');
+
 // 서재 주인(지산) 본인 계정 — 이 계정에서만 '지산' 기본값을 쓰고, 다른 계정·게스트에는 절대 노출하지 않는다
 // 공개 저장소·빌드 산출물에 주소가 평문으로 남지 않도록, 솔트를 붙인 SHA-256 해시끼리만 비교한다.
 const OWNER_HASH_SALT = 'jisan-s-book-owner:';
@@ -1512,7 +1516,12 @@ const DeskView = ({ books, onSelect, user, setTab, onAdd }: any) => {
                   )}
                   <div className="flex-1 min-w-0">
                     <h3 className="font-semibold text-[14px] truncate mb-1 text-[#1E2320]">{book.title}</h3>
-                    <p className="text-[11px] text-[#8D938C] truncate mb-3">{book.authors} · {book.publisher}</p>
+                    <p className="text-[11px] text-[#8D938C] truncate mb-2.5">{book.authors} · {book.publisher}</p>
+                    {book.wishMemo && (
+                      <p className="text-[10.5px] leading-relaxed text-[#7B5E43] bg-[#FBF9F4] border-l-2 border-[#EADFD0] rounded-r-md pl-2.5 pr-2 py-1.5 mb-3 line-clamp-2 whitespace-pre-line">
+                        {book.wishMemo}
+                      </p>
+                    )}
 
                     <div className="space-y-1.5">
                       <div className="flex justify-between text-[11px] text-[#8D938C]">
@@ -1857,6 +1866,7 @@ const WishlistView = ({ books, user, onSelect, setTab, onAdd }: any) => {
   const [editSources, setEditSources] = useState<string[]>([]);
   const [editSourceCustom, setEditSourceCustom] = useState('');
   const [editFormats, setEditFormats] = useState<string[]>([]);
+  const [editMemo, setEditMemo] = useState('');
   const [busyId, setBusyId] = useState<string>('');
 
   const toggleEditSource = (option: string) =>
@@ -1871,6 +1881,7 @@ const WishlistView = ({ books, user, onSelect, setTab, onAdd }: any) => {
     setEditSources(sourceParts.selected);
     setEditSourceCustom(sourceParts.custom);
     setEditFormats(formatParts.selected);
+    setEditMemo(wishMemoOf(book));
   };
 
   const saveEdit = async () => {
@@ -1882,7 +1893,8 @@ const WishlistView = ({ books, user, onSelect, setTab, onAdd }: any) => {
     try {
       await setDoc(doc(db, 'users', user.uid, 'books', editing.id), {
         readSource: composeMultiValue(editSources, editSourceCustom),
-        readFormat: composeMultiValue(editFormats, '')
+        readFormat: composeMultiValue(editFormats, ''),
+        wishMemo: editMemo.trim().slice(0, WISH_MEMO_MAX)
       }, { merge: true });
       setEditing(null);
     } catch (e) {
@@ -1928,7 +1940,7 @@ const WishlistView = ({ books, user, onSelect, setTab, onAdd }: any) => {
       <PageHeader
         icon={<Bookmark className="w-4 h-4" />}
         title="읽을 책"
-        desc="다음에 읽고 싶은 책을 모아두고, 어디서 · 어떻게 읽을지 미리 정해두세요."
+        desc="다음에 읽고 싶은 책을 모아두고, 왜 담아두었는지 한 줄 메모를 남겨보세요."
         action={
           <button
             onClick={onAdd}
@@ -1992,6 +2004,11 @@ const WishlistView = ({ books, user, onSelect, setTab, onAdd }: any) => {
                         아직 읽는 방법을 정하지 않았어요
                       </span>
                     )}
+                    {book.wishMemo && (
+                      <p className="mt-2 text-[11.5px] leading-[1.7] text-[#5A6059] bg-[#FBF9F4] border-l-2 border-[#E3DCCE] rounded-r-md pl-2.5 pr-2.5 py-2 whitespace-pre-line line-clamp-3">
+                        {book.wishMemo}
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -2030,8 +2047,25 @@ const WishlistView = ({ books, user, onSelect, setTab, onAdd }: any) => {
       {editing && (
         <div className="fixed inset-0 bg-[#1E2320]/35 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white max-w-sm w-full p-6 rounded-2xl border border-[#EAE6DF] shadow-2xl">
-            <h3 className="font-semibold text-[15px] mb-1 text-[#1E2320]">읽는 방법 바꾸기</h3>
+            <h3 className="font-semibold text-[15px] mb-1 text-[#1E2320]">읽을 책 메모 고치기</h3>
             <p className="text-[11px] text-[#8D938C] mb-4 truncate">“{editing.title}”</p>
+
+            <div className="mb-4">
+              <div className="flex items-baseline justify-between mb-1.5">
+                <p className="text-[11px] font-medium text-[#6E746D]">
+                  왜 이 책을 읽고 싶었나요? <span className="text-[#A2A79F] font-normal">(선택)</span>
+                </p>
+                <span className="text-[9.5px] text-[#B5B9B2] tabular-nums">{editMemo.length}/{WISH_MEMO_MAX}</span>
+              </div>
+              <textarea
+                value={editMemo}
+                onChange={e => setEditMemo(e.target.value.slice(0, WISH_MEMO_MAX))}
+                placeholder="예: 서점에서 첫 문장을 읽고 끌렸어요."
+                maxLength={WISH_MEMO_MAX}
+                rows={3}
+                className="w-full p-3 bg-[#FAF9F6] border border-[#EAE6DF] rounded-lg text-[12.5px] leading-relaxed resize-none focus:outline-none focus:border-[#4F6354] focus:bg-white placeholder:text-[#B5B9B2]"
+              />
+            </div>
 
             <p className="text-[11px] font-medium text-[#6E746D] mb-1.5">어디서 읽을까요? <span className="text-[#A2A79F] font-normal">(여러 개 선택 가능)</span></p>
             <ChipGroup options={READ_SOURCE_OPTIONS} values={editSources} onToggle={toggleEditSource} ariaLabel="어디서 읽을지" />
@@ -2092,6 +2126,7 @@ const BookAddFormView = ({ user, initialBook, defaultStatus = 'reading', onSaved
   const [readSources, setReadSources] = useState<string[]>([]);
   const [customSource, setCustomSource] = useState('');
   const [readFormats, setReadFormats] = useState<string[]>([]);
+  const [wishMemo, setWishMemo] = useState(wishMemoOf(initialBook));
   const [isSaving, setIsSaving] = useState(false);
 
   const toggleReadSource = (option: string) =>
@@ -2132,7 +2167,8 @@ const BookAddFormView = ({ user, initialBook, defaultStatus = 'reading', onSaved
           startDate: '',
           endDate: '',
           readSource: resolvedSources,
-          readFormat: formats
+          readFormat: formats,
+          wishMemo: wishMemo.trim()
         };
       } else if (status === 'reading') {
         finalBook = { ...base, currentPage: 0, startDate: bookData.startDate || today, endDate: '', readFormat: formats };
@@ -2335,6 +2371,23 @@ const BookAddFormView = ({ user, initialBook, defaultStatus = 'reading', onSaved
         {/* 읽을 책 전용 필드 */}
         {status === 'wishlist' && (
           <div className="pt-4 border-t border-[#F3F1EA] space-y-4">
+            {/* 왜 담아두었는지 — 나중에 펼칠 때 마음이 이어지도록 */}
+            <div>
+              <div className="flex items-baseline justify-between mb-1.5">
+                <p className="text-[11px] font-medium text-[#6E746D]">
+                  왜 이 책을 읽고 싶었나요? <span className="text-[#A2A79F] font-normal">(선택)</span>
+                </p>
+                <span className="text-[9.5px] text-[#B5B9B2] tabular-nums">{wishMemo.length}/{WISH_MEMO_MAX}</span>
+              </div>
+              <textarea
+                value={wishMemo}
+                onChange={e => setWishMemo(e.target.value.slice(0, WISH_MEMO_MAX))}
+                placeholder="예: 서점에서 첫 문장을 읽고 끌렸어요. 친구가 두 번이나 추천해 줬어요."
+                maxLength={WISH_MEMO_MAX}
+                rows={3}
+                className="w-full p-3 bg-[#FAF9F6] border border-[#EAE6DF] rounded-lg text-[12.5px] leading-relaxed resize-none focus:outline-none focus:border-[#4F6354] focus:bg-white placeholder:text-[#B5B9B2]"
+              />
+            </div>
             <div>
               <p className="text-[11px] font-medium text-[#6E746D] mb-1.5">어디서 읽을까요? <span className="text-[#A2A79F] font-normal">(여러 개 선택 가능)</span></p>
               <ChipGroup options={READ_SOURCE_OPTIONS} values={readSources} onToggle={toggleReadSource} ariaLabel="어디서 읽을지" />
@@ -2617,6 +2670,8 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
   const [startDate, setStartDate] = useState(book.startDate || '');
   const [endDate, setEndDate] = useState(book.endDate || '');
   const [readFormats, setReadFormats] = useState<string[]>(readFormatList(book));
+  // '읽을 책'에서 적어둔 메모 — 읽는 중·완독한 뒤에도 남는 기록
+  const [wishMemo, setWishMemo] = useState(wishMemoOf(book));
   const [isSaved, setIsSaved] = useState(false);
   const [isResuming, setIsResuming] = useState(false);
   const [coverFailed, setCoverFailed] = useState(false);
@@ -2661,7 +2716,8 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
       const currentHtml = editorRef.current ? editorRef.current.innerHTML : noteHtml;
       const bookRef = doc(db, 'users', user.uid, 'books', book.id);
       await setDoc(bookRef, {
-        noteHtml: currentHtml, rating, review, startDate, endDate, readFormat: readFormats
+        noteHtml: currentHtml, rating, review, startDate, endDate, readFormat: readFormats,
+        wishMemo: wishMemo.trim().slice(0, WISH_MEMO_MAX)
       }, { merge: true });
 
       setNoteHtml(currentHtml);
@@ -2829,9 +2885,38 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
               <ChipGroup options={READ_FORMAT_OPTIONS} values={readFormats} onToggle={toggleReadFormat} ariaLabel="읽기 방식" />
             </div>
 
+            {book.status === 'wishlist' && (
+              <div>
+                <div className="flex items-baseline justify-between mb-1.5">
+                  <label className="text-[11px] font-medium text-[#6E746D]">
+                    왜 이 책을 읽고 싶었나요? <span className="text-[#A2A79F] font-normal">(선택)</span>
+                  </label>
+                  <span className="text-[9.5px] text-[#B5B9B2] tabular-nums">{wishMemo.length}/{WISH_MEMO_MAX}</span>
+                </div>
+                <textarea
+                  value={wishMemo}
+                  onChange={e => setWishMemo(e.target.value.slice(0, WISH_MEMO_MAX))}
+                  placeholder="예: 서점에서 첫 문장을 읽고 끌렸어요."
+                  maxLength={WISH_MEMO_MAX}
+                  rows={3}
+                  className="w-full p-3 bg-[#FAF9F6] border border-[#EAE6DF] rounded-lg text-[12.5px] leading-relaxed resize-none focus:outline-none focus:border-[#4F6354] focus:bg-white placeholder:text-[#B5B9B2]"
+                />
+                <p className="text-[10px] text-[#A2A79F] mt-1.5 leading-relaxed">
+                  한 줄 적어두면 나중에 펼칠 때 마음이 이어져요. 위의 ‘기록 저장’을 누르면 함께 저장됩니다.
+                </p>
+              </div>
+            )}
+
+            {book.status !== 'wishlist' && wishMemoOf(book) && (
+              <div className="rounded-xl bg-[#FBF9F4] border border-[#F0EDE6] px-3.5 py-3">
+                <p className="text-[10px] tracking-[0.1em] text-[#A2A79F] mb-1.5">읽고 싶었던 이유</p>
+                <p className="text-[12px] leading-[1.75] text-[#5A6059] whitespace-pre-line">{wishMemoOf(book)}</p>
+              </div>
+            )}
+
             {book.status === 'wishlist' && (readSourceList(book).length > 0 || readFormats.length > 0) && (
               <div className="rounded-xl bg-[#FAF9F6] border border-[#F0EDE6] px-3.5 py-3">
-                <p className="text-[10px] tracking-[0.1em] text-[#A2A79F] mb-1.5">읽을 책 메모</p>
+                <p className="text-[10px] tracking-[0.1em] text-[#A2A79F] mb-1.5">어디서 · 어떻게 읽을까요</p>
                 <div className="flex flex-wrap gap-1.5">
                   {readSourceList(book).map((source: string) => (
                     <span key={`s-${source}`} className="text-[11px] text-[#4F6354] bg-white border border-[#DFE5DC] rounded-full px-2.5 py-1">{source}</span>
