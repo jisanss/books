@@ -469,10 +469,21 @@ const callGeminiAPI = async (prompt: string, apiKey: string, imageBase64: string
 
   let contents: any[] = [];
   if (history && history.length > 0) {
-    contents = history.map(msg => ({
-      role: msg.role === 'user' ? 'user' : 'model',
-      parts: [{ text: msg.content }]
-    }));
+    // 같은 역할이 연달아 오면 한 턴으로 합쳐 API가 거절하지 않게 한다
+    const folded: any[] = [];
+    history.forEach(msg => {
+      const role = msg?.role === 'user' ? 'user' : 'model';
+      const text = String(msg?.content || '');
+      if (!text.trim()) return;
+      const last = folded[folded.length - 1];
+      if (last && last.role === role) last.parts.push({ text });
+      else folded.push({ role, parts: [{ text }] });
+    });
+    // 대화가 모델 인사로 시작해도 첫 턴은 사용자로 맞춰 준다
+    if (folded.length > 0 && folded[0].role === 'model') {
+      folded.unshift({ role: 'user', parts: [{ text: '안녕하세요' }] });
+    }
+    contents = folded;
     contents.push({ role: 'user', parts: [{ text: prompt }] });
   } else if (imageBase64) {
     const base64Data = imageBase64.includes(',') ? imageBase64.split(',')[1] : imageBase64;
@@ -1996,7 +2007,7 @@ const DeskView = ({ books, onSelect, user, setTab, onAdd, notify }: any) => {
       setTab('tower');
       if (notify) {
         notify(pieces.length > 0
-          ? `${pieces.join(' · ')}을 독서 노트에 함께 담아 서재에 꽂았어요`
+          ? `${pieces.join(' · ')}를 독서 노트에 함께 담아 서재에 꽂았어요`
           : '서재에 꽂았어요');
       }
     } catch (e) {
@@ -2170,9 +2181,10 @@ const DeskView = ({ books, onSelect, user, setTab, onAdd, notify }: any) => {
             />
             {((finishModal.characters || []).length > 0 || finishModal.sketchImage) && (
               <p className="mt-3 text-[10px] leading-relaxed text-[#857A6C] bg-[#FCF6E9] border border-[#F1E9DB] rounded-lg px-3 py-2">
-                {finishModal.characters?.length > 0 && `등장인물 ${finishModal.characters.length}명`}
-                {finishModal.characters?.length > 0 && finishModal.sketchImage ? '과 ' : ''}
-                {finishModal.sketchImage ? '스케치 메모' : ''}가 독서 노트에 함께 정리됩니다.
+                {[
+                  (finishModal.characters || []).length > 0 ? `등장인물 ${finishModal.characters.length}명` : '',
+                  finishModal.sketchImage ? '스케치 메모' : ''
+                ].filter(Boolean).join('과 ')}를 독서 노트에 함께 정리합니다.
               </p>
             )}
             <div className="flex gap-2 mt-5">
@@ -3919,7 +3931,16 @@ const SketchPad = ({ book, user, onInsertToNote, onNotify, onSaved }: any) => {
     try { canvas.setPointerCapture(event.pointerId); } catch { /* 캡처 못 해도 그리기 계속 */ }
     drawing.current = true;
     lastPoint.current = null;
-    strokeTo(pointOf(event));
+    const point = pointOf(event);
+    // 손가락으로 톡 찍은 점도 남게 (점·받침 등)
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.beginPath();
+      ctx.fillStyle = tool === 'eraser' ? '#FFFFFF' : penColor;
+      ctx.arc(point.x, point.y, (tool === 'eraser' ? penWidth * 4 : penWidth) / 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    lastPoint.current = point;
   };
 
   const handlePointerMove = (event: React.PointerEvent<HTMLCanvasElement>) => {
