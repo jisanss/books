@@ -7,7 +7,7 @@ import {
 import { getFirestore, collection, doc, setDoc, deleteDoc, onSnapshot, getDoc } from 'firebase/firestore';
 import {
   Plus, Settings, Search, BookOpen, Calendar, CheckCircle2, Loader2, Save,
-  Library, ChevronLeft, Camera, BookKey, MessageSquare, Sparkles,
+  ChevronLeft, Camera, BookKey, MessageSquare, Sparkles,
   Coffee, Feather, Layers, Target, X, Bookmark, Pencil, Trash2, Play,
   LogOut, Link2, Cloud, AlertCircle, Download
 } from 'lucide-react';
@@ -34,8 +34,8 @@ const db = getFirestore(app);
 const PAGE_THICKNESS_CM = 0.005;
 
 // 서재 디자인 토큰
-const INK = '#1E2320';
-const SAGE = '#4F6354';
+const INK = '#2A2520';
+const SAGE = '#55715E';
 const OAK = '#7B5E43';
 
 // 책 높이 마일스톤 (at: 이 높이에 도달하면 해당 등급)
@@ -62,13 +62,247 @@ const HEIGHT_MILESTONES = [
   { at: 5000, name: '전설의 서재', heightStr: '그 이상', icon: '🏛️', desc: '더 이상 비교할 것도 없습니다' },
 ];
 
-// 서재 책등 팔레트 (세이지·오크·고요한 먹빛)
+// 서재 책등 팔레트 — 3안(빈티지 손그림 & 다이어리 페이퍼)에 맞춘 화사한 색
+// 세이지 · 테라코타 · 머스타드 · 크림 · 더스티 블루 계열
 const SPINE_COLORS = [
-  '#4F6354', '#5D7264', '#7B5E43', '#8A6F52', '#3F4A43',
-  '#667A6B', '#9A7B5A', '#465A50', '#7A6A58', '#5A6B62',
-  '#8C7A64', '#3C5348', '#6E5844', '#57685C'
+  '#55715E', '#6E8A74', '#8FA6B8', '#A8C3C7', '#E9C46A',
+  '#E3B5B0', '#C6604E', '#C98B6B', '#E2CBA4', '#F2E3C6',
+  '#7E8C5A', '#4E6E6A', '#8E6A78', '#8B6D4E'
 ];
 const getRandomColor = () => SPINE_COLORS[Math.floor(Math.random() * SPINE_COLORS.length)];
+
+// ── 색 도구 (책등 글씨 대비 · 유사 톤 추천 · 표지 색 추출) ──────────────
+const SPINE_TEXT_DARK = '#2A2520';
+const SPINE_TEXT_LIGHT = '#FFFDF6';
+
+const hexToRgb = (hex: string): { r: number; g: number; b: number } | null => {
+  const value = String(hex || '').trim().replace('#', '');
+  const full = value.length === 3 ? value.split('').map(c => c + c).join('') : value;
+  if (!/^[0-9a-fA-F]{6}$/.test(full)) return null;
+  return {
+    r: parseInt(full.slice(0, 2), 16),
+    g: parseInt(full.slice(2, 4), 16),
+    b: parseInt(full.slice(4, 6), 16)
+  };
+};
+
+const rgbToHex = (r: number, g: number, b: number): string =>
+  `#${[r, g, b].map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('').toUpperCase()}`;
+
+// 상대 휘도 (WCAG) — 밝은 책등엔 어두운 글씨, 어두운 책등엔 크림 글씨를 자동으로
+const relativeLuminance = (hex: string): number => {
+  const rgb = hexToRgb(hex);
+  if (!rgb) return 0;
+  const channel = (v: number) => {
+    const s = v / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * channel(rgb.r) + 0.7152 * channel(rgb.g) + 0.0722 * channel(rgb.b);
+};
+
+const spineTextColor = (backgroundColor: string): string =>
+  relativeLuminance(backgroundColor) > 0.45 ? SPINE_TEXT_DARK : SPINE_TEXT_LIGHT;
+
+const hexToHsl = (hex: string): { h: number; s: number; l: number } => {
+  const rgb = hexToRgb(hex);
+  if (!rgb) return { h: 0, s: 0, l: 50 };
+  const r = rgb.r / 255, g = rgb.g / 255, b = rgb.b / 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  let h = 0, s = 0;
+  const d = max - min;
+  if (d !== 0) {
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    if (max === r) h = ((g - b) / d) % 6;
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h *= 60;
+    if (h < 0) h += 360;
+  }
+  return { h, s: s * 100, l: l * 100 };
+};
+
+const hslToHex = (h: number, s: number, l: number): string => {
+  const sat = Math.max(0, Math.min(100, s)) / 100;
+  const light = Math.max(0, Math.min(100, l)) / 100;
+  const k = (n: number) => (n + h / 30) % 12;
+  const a = sat * Math.min(light, 1 - light);
+  const f = (n: number) => light - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+  return rgbToHex(f(0) * 255, f(8) * 255, f(4) * 255);
+};
+
+// 고른 색에서 명도·채도·유사 색조를 조화롭게 변주한 추천 색 6가지
+const buildHarmonyPalette = (hex: string): string[] => {
+  const rgb = hexToRgb(hex);
+  if (!rgb) return [];
+  const { h, s, l } = hexToHsl(hex);
+  const lift = (value: number, amount: number) => Math.max(0, Math.min(100, value + amount));
+  const tones = [
+    [0, -Math.min(s * 0.35, 16), lift(l, 18) - l],
+    [0, -Math.min(s * 0.2, 10), l - lift(l, -16)],
+    [16, -6, 4],
+    [-16, -8, 3],
+    [0, lift(100 - s, 0) > 0 ? Math.min(18, 100 - s) : 0, 5],
+    [30, -14, 9]
+  ];
+  const out: string[] = [];
+  tones.forEach(([dh, ds, dl]) => {
+    const next = hslToHex((h + dh + 360) % 360, s + ds, l + dl);
+    if (!out.includes(next) && next.toUpperCase() !== String(hex).toUpperCase()) out.push(next);
+  });
+  return out.slice(0, 6);
+};
+
+// 표지 이미지에서 대표 색 5가지 추출 (CORS로 캔버스를 못 읽으면 조용히 건너뜀)
+const coverPaletteCache = new Map<string, string[]>();
+const extractCoverPalette = (url?: string | null): Promise<string[]> => new Promise(resolve => {
+  const src = String(url || '').trim();
+  if (!src) return resolve([]);
+  if (coverPaletteCache.has(src)) return resolve(coverPaletteCache.get(src) || []);
+  let settled = false;
+  const finish = (colors: string[]) => {
+    if (settled) return;
+    settled = true;
+    coverPaletteCache.set(src, colors);
+    resolve(colors);
+  };
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.referrerPolicy = 'no-referrer';
+  img.onload = () => {
+    try {
+      const w = 72;
+      const h = Math.max(1, Math.min(120, Math.round(w * ((img.naturalHeight || 1) / (img.naturalWidth || 1)))));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return finish([]);
+      ctx.drawImage(img, 0, 0, w, h);
+      const data = ctx.getImageData(0, 0, w, h).data;
+      const buckets = new Map<string, { count: number; r: number; g: number; b: number }>();
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 3] < 128) continue;
+        const r = data[i], g = data[i + 1], b = data[i + 2];
+        const max = Math.max(r, g, b), min = Math.min(r, g, b);
+        if (max > 248 && min > 240) continue; // 거의 흰 여백
+        if (max < 30) continue; // 거의 검정
+        const key = `${r >> 4}-${g >> 4}-${b >> 4}`;
+        const cur = buckets.get(key) || { count: 0, r: 0, g: 0, b: 0 };
+        cur.count += 1; cur.r += r; cur.g += g; cur.b += b;
+        buckets.set(key, cur);
+      }
+      const colors: string[] = [];
+      [...buckets.values()]
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 12)
+        .forEach(bucket => {
+          const hex = rgbToHex(bucket.r / bucket.count, bucket.g / bucket.count, bucket.b / bucket.count);
+          if (!colors.includes(hex) && colors.length < 5) colors.push(hex);
+        });
+      finish(colors);
+    } catch {
+      finish([]); // CORS·캔버스 잠금 → 기본 팔레트만 보여준다
+    }
+  };
+  img.onerror = () => finish([]);
+  img.src = src;
+  setTimeout(() => finish([]), 8000);
+});
+
+// 사진 파일 → 적당한 크기로 줄인 JPEG data URL (Firestore 문서 크기 제한 대비)
+const fileToCompressedDataUrl = (file: File, maxW: number, maxH: number, quality = 0.72): Promise<string> =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, maxW / (img.naturalWidth || maxW), maxH / (img.naturalHeight || maxH));
+        const w = Math.max(1, Math.round((img.naturalWidth || maxW) * scale));
+        const h = Math.max(1, Math.round((img.naturalHeight || maxH) * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return reject(new Error('canvas'));
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.onerror = () => reject(new Error('image'));
+      img.src = String(reader.result || '');
+    };
+    reader.onerror = () => reject(new Error('read'));
+    reader.readAsDataURL(file);
+  });
+
+const dataUrlKilobytes = (dataUrl?: string | null): number => {
+  const value = String(dataUrl || '');
+  const base64 = value.includes(',') ? value.split(',')[1] : value;
+  return Math.round((base64.length * 3) / 4 / 1024);
+};
+
+// ── 등장인물 · 스케치를 독서 노트(HTML)에 합본 ──────────────────────
+const escapeHtmlText = (value: any): string => String(value || '')
+  .replace(/&/g, '&amp;')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;');
+
+const CHARS_BLOCK_START = '<!--sj:characters -->';
+const CHARS_BLOCK_END = '<!-- /sj:characters -->';
+const SKETCH_BLOCK_START = '<!--sj:sketch -->';
+const SKETCH_BLOCK_END = '<!-- /sj:sketch -->';
+
+const tagLabel = (tag?: any): string => {
+  const value = String(tag || '').trim();
+  return value;
+};
+
+const buildCharactersHtml = (characters: any[], relations: any[]): string => {
+  const people = Array.isArray(characters) ? characters.filter(p => String(p?.name || '').trim()) : [];
+  if (people.length === 0) return '';
+  const nameOf = (id: string) => String(people.find(p => p.id === id)?.name || '');
+  const rows = people.map(person => {
+    const memo = String(person.memo || '').trim();
+    const tag = tagLabel(person.tag);
+    const memoHtml = memo
+      ? `<div style="margin:4px 0 0;font-size:0.88em;color:#5D5449;">${escapeHtmlText(memo)}${tag ? ` <span style="color:#857A6C;">[${escapeHtmlText(tag)}]</span>` : ''}</div>`
+      : (tag ? `<div style="margin:4px 0 0;font-size:0.82em;color:#857A6C;">[${escapeHtmlText(tag)}]</div>` : '');
+    return `<div style="margin:0 0 10px;"><div><strong>${escapeHtmlText(person.name)}</strong>${person.desc ? `<span style="color:#5D5449;font-size:0.9em;"> — ${escapeHtmlText(person.desc)}</span>` : ''}</div>${memoHtml}</div>`;
+  }).join('');
+  const relationRows = (Array.isArray(relations) ? relations : [])
+    .map(rel => {
+      const from = nameOf(rel.from), to = nameOf(rel.to);
+      if (!from || !to) return '';
+      const label = String(rel.label || '').trim();
+      return `<li>${escapeHtmlText(from)}${label ? ` — ${escapeHtmlText(label)}` : ' —'} ${escapeHtmlText(to)}</li>`;
+    })
+    .filter(Boolean);
+  const relationHtml = relationRows.length > 0
+    ? `<div style="margin-top:10px;padding-top:8px;border-top:1px dashed #E4DACB;"><div style="font-size:0.8em;letter-spacing:0.08em;color:#857A6C;margin-bottom:4px;">관계</div><ul style="margin:0 0 0 16px;padding:0;font-size:0.9em;">${relationRows.join('')}</ul></div>`
+    : '';
+  return `${CHARS_BLOCK_START}<div data-sj-block="characters" style="border:1px solid #EAE0CE;background:#FDF9F0;border-radius:10px;padding:12px 14px;margin:14px 0;"><div style="font-size:0.78em;letter-spacing:0.1em;color:#857A6C;margin-bottom:8px;">등장인물 정리 · ${people.length}명</div>${rows}${relationHtml}</div>${CHARS_BLOCK_END}`;
+};
+
+const buildSketchHtml = (dataUrl?: string | null): string => {
+  const src = String(dataUrl || '').trim();
+  if (!src) return '';
+  return `${SKETCH_BLOCK_START}<div data-sj-block="sketch" style="border:1px solid #EAE0CE;background:#FFFFFF;border-radius:10px;padding:10px 12px;margin:14px 0;"><div style="font-size:0.78em;letter-spacing:0.1em;color:#857A6C;margin-bottom:6px;">스케치 메모</div><img src="${src}" alt="스케치 메모" style="display:block;width:100%;max-width:100%;border-radius:6px;" /></div>${SKETCH_BLOCK_END}`;
+};
+
+// 같은 블록이 이미 있으면 새 내용으로 바꾸고, 없으면 노트 끝에 붙인다 (중복 합본 방지)
+const mergeBlockIntoNote = (noteHtml: string, start: string, end: string, blockHtml: string): string => {
+  const current = String(noteHtml || '');
+  if (!blockHtml) return current;
+  const startAt = current.indexOf(start);
+  const endAt = current.indexOf(end);
+  if (startAt >= 0 && endAt > startAt) {
+    return `${current.slice(0, startAt)}${blockHtml}${current.slice(endAt + end.length)}`;
+  }
+  return `${current}${current ? '<br>' : ''}${blockHtml}`;
+};
 
 // '읽을 책' 전용 선택지
 const READ_SOURCE_OPTIONS = ['밀리의 서재', '도서관', '소장', '리디북스', '교보문고', '직접 입력'];
@@ -263,11 +497,28 @@ const callGeminiAPI = async (prompt: string, apiKey: string, imageBase64: string
           'Content-Type': 'application/json',
           'x-goog-api-key': trimmedKey
         },
-        body: JSON.stringify({ contents })
+        body: JSON.stringify({
+          contents,
+          // 답변이 중간에 잘리지 않도록 출력 토큰을 넉넉히 둔다
+          generationConfig: {
+            maxOutputTokens: 2048,
+            temperature: 0.9,
+            topP: 0.95
+          }
+        })
       });
       if (response.ok) {
         const result = await response.json();
-        return result.candidates?.[0]?.content?.parts?.[0]?.text || "";
+        const candidate = result.candidates?.[0];
+        // 여러 파트로 나뉘어 오는 응답도 빠짐없이 이어 붙인다
+        const parts = candidate?.content?.parts;
+        const text = Array.isArray(parts)
+          ? parts.map((part: any) => (typeof part?.text === 'string' ? part.text : '')).join('')
+          : '';
+        if (candidate?.finishReason === 'MAX_TOKENS' && text && !/[.!?…요다]$/.test(text.trim())) {
+          return `${text.trim()} …`;
+        }
+        return text;
       }
       // 404(모델 없음) · 400(모델 미지원/잘못된 모델명)이면 다음 모델로 1회 폴백
       if ((response.status === 404 || response.status === 400) && i < GEMINI_MODELS.length - 1) {
@@ -330,6 +581,10 @@ export default function App() {
   const [authNotice, setAuthNotice] = useState<{ tone: 'error' | 'info'; text: string } | null>(null);
   const [ownerName, setOwnerName] = useState<string>('');
   const [accountOpen, setAccountOpen] = useState(false);
+  // 책등 표시 방식 — 그래픽(기본) / 실사(책등 사진이 있는 책만 실사로) · 이 기기에 기억
+  const [spineMode, setSpineMode] = useState<'graphic' | 'real'>(() => {
+    try { return localStorage.getItem('spine_mode') === 'real' ? 'real' : 'graphic'; } catch { return 'graphic'; }
+  });
   // 서재 주인 여부 — 이메일 해시 비교로 판별(비동기)하므로 상태로 들고 있는다
   const [isLibraryOwner, setIsLibraryOwner] = useState(false);
 
@@ -589,6 +844,24 @@ export default function App() {
     );
   };
 
+  // 서재 전체에 잠깐 떴다 사라지는 안내 (완독 합본 안내 등)
+  const [appToast, setAppToast] = useState('');
+  const appToastTimer = useRef<any>(null);
+  const notifyApp = (message: string) => {
+    setAppToast(message);
+    if (appToastTimer.current) clearTimeout(appToastTimer.current);
+    appToastTimer.current = setTimeout(() => setAppToast(''), 2800);
+  };
+
+  // '책등' 전환 — 기본은 그래픽, 누르면 실사 책등 사진이 있는 책만 실사로 보인다
+  const toggleSpineMode = () => {
+    setSpineMode(prev => {
+      const next = prev === 'graphic' ? 'real' : 'graphic';
+      try { localStorage.setItem('spine_mode', next); } catch { /* 기억 못 해도 이번 화면에는 적용 */ }
+      return next;
+    });
+  };
+
   // 검색 결과 선택 → 알라딘 상세로 실제 쪽수·ISBN 확인 → 등록 폼
   const handleSelectForAdd = async (picked: any) => {
     let next = { ...picked };
@@ -608,19 +881,19 @@ export default function App() {
 
   if (isLoadingAuth) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-[#FAF9F6] text-[#4F6354]">
+      <div className="min-h-screen flex flex-col items-center justify-center bg-[#FDF9F0] text-[#55715E]">
         <Loader2 className="animate-spin mb-3 w-9 h-9" />
-        <p className="tracking-[0.2em] text-xs text-[#8D938C]">서재로 들어가는 중</p>
+        <p className="tracking-[0.2em] text-xs text-[#857A6C]">서재로 들어가는 중</p>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-[#FAF9F6] text-[#1E2320] pb-10">
+    <div className="min-h-screen bg-[#FDF9F0] text-[#2A2520] pb-10">
       <style>{`
         @import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css');
 
-        :root, html { font-size: 16px; color-scheme: light; background: #FAF9F6; }
+        :root, html { font-size: 16px; color-scheme: light; background: #FDF9F0; }
         :root { --ink: ${INK}; --sage: ${SAGE}; --oak: ${OAK}; }
         :root, html, body, #root, button, input, textarea, select {
           font-family: 'Pretendard', 'Pretendard Variable', -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', sans-serif;
@@ -629,20 +902,20 @@ export default function App() {
 
         /* 자연스러운 오크 선반 */
         .wood-shelf {
-          background: linear-gradient(180deg, #EFE7DA 0%, #E2D6C4 60%, #D8C9B3 100%);
-          box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 2px 6px rgba(123, 94, 67, 0.12);
+          background: linear-gradient(180deg, #F3E8D5 0%, #E5D6BD 60%, #D9C5A6 100%);
+          box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 2px 6px rgba(123, 94, 67, 0.12);
         }
 
         /* 책등 입체감 */
         .book-spine {
           position: relative;
-          box-shadow: 0 1px 2px rgba(30, 35, 32, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 -1px 0 rgba(0, 0, 0, 0.12);
-          border-radius: 2px 4px 4px 2px;
+          box-shadow: 0 1px 2px rgba(42, 37, 32, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.2), inset 0 -1px 0 rgba(0, 0, 0, 0.1);
+          border-radius: 3px 5px 5px 3px;
           transition: transform 0.18s ease, box-shadow 0.18s ease;
         }
         .book-spine:hover {
           transform: translateY(-2px);
-          box-shadow: 0 6px 14px rgba(30, 35, 32, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+          box-shadow: 0 6px 14px rgba(42, 37, 32, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.2);
         }
         .book-spine::before {
           content: '';
@@ -651,24 +924,37 @@ export default function App() {
           top: 0;
           bottom: 0;
           width: 1px;
-          background: rgba(0, 0, 0, 0.14);
-          box-shadow: 1px 0 0 rgba(255, 255, 255, 0.18);
+          background: rgba(0, 0, 0, 0.12);
+          box-shadow: 1px 0 0 rgba(255, 255, 255, 0.2);
         }
 
-        body { margin: 0; background: #FAF9F6; }
+        /* 3안 다이어리 페이퍼 — 바닐라 종이 위 은은한 모눈 결 */
+        body {
+          margin: 0;
+          background-color: #FDF9F0;
+          background-image: radial-gradient(rgba(123, 94, 67, 0.05) 1px, transparent 1px);
+          background-size: 18px 18px;
+          background-attachment: fixed;
+        }
         #root { width: 100%; max-width: 100%; margin: 0; text-align: left; border: none; display: block; min-height: 100vh; }
         body { -webkit-font-smoothing: antialiased; font-feature-settings: 'tnum' on; }
 
+        /* 책등 실사 모드 — 사진 위 글씨가 묻히지 않게 얇은 그림자 */
+        .spine-photo-text { text-shadow: 0 1px 2px rgba(42, 37, 32, 0.55), 0 0 8px rgba(42, 37, 32, 0.35); }
+
+        /* 스케치 캔버스 — 아이패드·터치에서도 획이 끊기지 않게 */
+        .sketch-canvas { touch-action: none; -webkit-user-select: none; user-select: none; cursor: crosshair; }
+
         .editor-placeholder:empty::before {
           content: attr(data-placeholder);
-          color: #A8ADA6;
+          color: #A79C8C;
           pointer-events: none;
         }
         .editor-body:focus { outline: none; }
 
         /* 얇은 스크롤바 */
         .soft-scroll::-webkit-scrollbar { width: 6px; }
-        .soft-scroll::-webkit-scrollbar-thumb { background: #DCD8CF; border-radius: 999px; }
+        .soft-scroll::-webkit-scrollbar-thumb { background: #DED4C3; border-radius: 999px; }
         .soft-scroll::-webkit-scrollbar-track { background: transparent; }
 
         /* 읽을 책 메모 미리보기 — 카드에서는 두세 줄까지만 보이고 나머지는 말아둔다 */
@@ -690,7 +976,7 @@ export default function App() {
       {user && (
       <>
       {/* 상단 헤더 · 탭 메뉴 */}
-      <header className="sticky top-0 z-30 bg-[#FAF9F6]/92 backdrop-blur-md border-b border-[#EAE6DF]">
+      <header className="sticky top-0 z-30 bg-[#FDF9F0]/92 backdrop-blur-md border-b border-[#EAE0CE]">
         <div className="max-w-5xl mx-auto px-4 pt-3 pb-2">
           {/* 1행: 브랜드 · 액션 */}
           <div className="flex items-center justify-between gap-3">
@@ -698,15 +984,15 @@ export default function App() {
               onClick={() => setCurrentTab('tower')}
               className="flex items-center gap-3 cursor-pointer group min-w-0"
             >
-              <div className="w-9 h-9 rounded-xl bg-[#FBF7EE] flex items-center justify-center border border-[#EDE4D3] flex-shrink-0 overflow-hidden shadow-[0_1px_3px_rgba(123,94,67,0.10)]">
+              <div className="w-9 h-9 rounded-xl bg-[#FCF5E4] flex items-center justify-center border border-[#EADFC9] flex-shrink-0 overflow-hidden shadow-[0_1px_3px_rgba(123,94,67,0.10)]">
                 <img src={APP_LOGO} alt="서재 로고" className="w-[30px] h-[30px] object-contain select-none" draggable={false} />
               </div>
               <div className="min-w-0">
-                <h1 className="text-[17px] md:text-lg font-semibold tracking-tight text-[#1E2320] flex items-center gap-2 min-w-0">
+                <h1 className="text-[17px] md:text-lg font-semibold tracking-tight text-[#2A2520] flex items-center gap-2 min-w-0">
                   <span className="truncate min-w-0">{shelfTitle}</span>
-                  <span className="hidden sm:inline-flex flex-shrink-0 text-[9px] font-medium tracking-[0.16em] px-1.5 py-0.5 rounded-md bg-[#F4F2EC] text-[#8D938C] border border-[#EAE6DF]">ARCHIVE</span>
+                  <span className="hidden sm:inline-flex flex-shrink-0 text-[9px] font-medium tracking-[0.16em] px-1.5 py-0.5 rounded-md bg-[#F5EFE2] text-[#857A6C] border border-[#EAE0CE]">ARCHIVE</span>
                 </h1>
-                <p className="text-[10px] text-[#A2A79F] tracking-[0.14em] mt-0.5">READING LOG</p>
+                <p className="text-[10px] text-[#9C9284] tracking-[0.14em] mt-0.5">READING LOG</p>
               </div>
             </div>
 
@@ -715,22 +1001,22 @@ export default function App() {
               <div className="relative">
                 <button
                   onClick={() => setAccountOpen(v => !v)}
-                  className={`flex items-center gap-1.5 pl-1 pr-2 py-1 rounded-full border transition-colors cursor-pointer ${accountOpen ? 'bg-[#EEF1EC] border-[#DFE5DC]' : 'bg-white border-[#EAE6DF] hover:bg-[#F7F6F2]'}`}
+                  className={`flex items-center gap-1.5 pl-1 pr-2 py-1 rounded-full border transition-colors cursor-pointer ${accountOpen ? 'bg-[#EBF1E6] border-[#D8E2D3]' : 'bg-white border-[#EAE0CE] hover:bg-[#F7F2E6]'}`}
                   title={isGoogleUser ? `${accountLabel} · ${user?.email || ''}` : 'Google 계정 연결하기'}
                 >
                   {isGoogleUser ? (
-                    <span className="w-6 h-6 rounded-full bg-[#4F6354] text-white text-[10px] font-semibold flex items-center justify-center flex-shrink-0">
+                    <span className="w-6 h-6 rounded-full bg-[#55715E] text-white text-[10px] font-semibold flex items-center justify-center flex-shrink-0">
                       {accountInitial}
                     </span>
                   ) : (
-                    <span className="w-6 h-6 rounded-full bg-[#FAF5EE] border border-[#EADFD0] text-[#7B5E43] flex items-center justify-center flex-shrink-0">
+                    <span className="w-6 h-6 rounded-full bg-[#FAF5EE] border border-[#E7D8C2] text-[#7B5E43] flex items-center justify-center flex-shrink-0">
                       <Link2 className="w-3 h-3" />
                     </span>
                   )}
-                  <span className="sm:hidden text-[10.5px] font-medium text-[#6E746D]">
+                  <span className="sm:hidden text-[10.5px] font-medium text-[#6B6157]">
                     {isGoogleUser ? '' : '연결'}
                   </span>
-                  <span className="hidden sm:inline text-[10.5px] font-medium text-[#6E746D] max-w-[92px] truncate">
+                  <span className="hidden sm:inline text-[10.5px] font-medium text-[#6B6157] max-w-[92px] truncate">
                     {isGoogleUser ? accountLabel : 'Google 연결'}
                   </span>
                 </button>
@@ -738,26 +1024,26 @@ export default function App() {
                 {accountOpen && (
                   <>
                     <div className="fixed inset-0 z-30" onClick={() => setAccountOpen(false)} />
-                    <div className="absolute right-0 top-full mt-2 w-[276px] z-40 bg-white border border-[#EAE6DF] rounded-2xl shadow-[0_22px_48px_-22px_rgba(30,35,32,0.42)] p-4 text-left">
+                    <div className="absolute right-0 top-full mt-2 w-[276px] z-40 bg-white border border-[#EAE0CE] rounded-2xl shadow-[0_22px_48px_-22px_rgba(30,35,32,0.42)] p-4 text-left">
                       {isGoogleUser ? (
                         <>
-                          <p className="text-[9px] tracking-[0.22em] text-[#A2A79F]">SIGNED IN</p>
-                          <p className="mt-1.5 text-[13px] font-semibold text-[#1E2320] truncate">{user?.displayName || 'Google 계정'}</p>
-                          <p className="text-[11px] text-[#8D938C] truncate mt-0.5">{user?.email}</p>
-                          <div className="mt-3 flex items-center gap-1.5 text-[10px] text-[#4F6354] bg-[#F4F6F3] border border-[#DFE5DC] rounded-lg px-2.5 py-1.5">
+                          <p className="text-[9px] tracking-[0.22em] text-[#9C9284]">SIGNED IN</p>
+                          <p className="mt-1.5 text-[13px] font-semibold text-[#2A2520] truncate">{user?.displayName || 'Google 계정'}</p>
+                          <p className="text-[11px] text-[#857A6C] truncate mt-0.5">{user?.email}</p>
+                          <div className="mt-3 flex items-center gap-1.5 text-[10px] text-[#55715E] bg-[#F1F5EC] border border-[#D8E2D3] rounded-lg px-2.5 py-1.5">
                             <Cloud className="w-3 h-3 flex-shrink-0" /> 폰·아이패드·노트북 실시간 동기화 중
                           </div>
-                          <div className="mt-3 pt-3 border-t border-[#F0EDE6] space-y-0.5">
+                          <div className="mt-3 pt-3 border-t border-[#F1E9DB] space-y-0.5">
                             <button
                               onClick={() => { setAccountOpen(false); setCurrentTab('settings'); }}
-                              className="w-full flex items-center gap-2 px-2 py-2 rounded-lg text-[11.5px] text-[#4F6354] hover:bg-[#F7F6F2] cursor-pointer text-left"
+                              className="w-full flex items-center gap-2 px-2 py-2 rounded-lg text-[11.5px] text-[#55715E] hover:bg-[#F7F2E6] cursor-pointer text-left"
                             >
                               <Settings className="w-3.5 h-3.5 flex-shrink-0" /> 닉네임 · 계정 설정
                             </button>
                             <button
                               onClick={handleSignOut}
                               disabled={authBusy === 'signout'}
-                              className="w-full flex items-center gap-2 px-2 py-2 rounded-lg text-[11.5px] text-[#8D938C] hover:bg-[#F7F6F2] hover:text-[#8C4B3A] cursor-pointer disabled:opacity-50 text-left"
+                              className="w-full flex items-center gap-2 px-2 py-2 rounded-lg text-[11.5px] text-[#857A6C] hover:bg-[#F7F2E6] hover:text-[#8C4B3A] cursor-pointer disabled:opacity-50 text-left"
                             >
                               {authBusy === 'signout' ? <Loader2 className="w-3.5 h-3.5 animate-spin flex-shrink-0" /> : <LogOut className="w-3.5 h-3.5 flex-shrink-0" />}
                               로그아웃
@@ -766,19 +1052,19 @@ export default function App() {
                         </>
                       ) : (
                         <>
-                          <p className="text-[9px] tracking-[0.22em] text-[#A2A79F]">GUEST · 이 기기에서만</p>
-                          <p className="mt-1.5 text-[11.5px] leading-relaxed text-[#6E746D]">
+                          <p className="text-[9px] tracking-[0.22em] text-[#9C9284]">GUEST · 이 기기에서만</p>
+                          <p className="mt-1.5 text-[11.5px] leading-relaxed text-[#6B6157]">
                             로그인 없이 체험 중이에요. 지금 쌓은 서재를 그대로 Google 계정으로 옮기려면 계정을 연결하세요.
                           </p>
                           <button
                             onClick={handleLinkGoogle}
                             disabled={!!authBusy}
-                            className="mt-3 w-full h-10 rounded-xl bg-[#4F6354] hover:bg-[#445747] text-white text-[11.5px] font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+                            className="mt-3 w-full h-10 rounded-xl bg-[#55715E] hover:bg-[#48624F] text-white text-[11.5px] font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
                           >
                             {authBusy === 'link' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <GoogleMark className="w-3.5 h-3.5" />}
                             Google 계정 연결하기
                           </button>
-                          <p className="mt-2 text-[9.5px] leading-relaxed text-[#A2A79F]">연결하면 이 기기의 책과 기록이 그대로 이어집니다.</p>
+                          <p className="mt-2 text-[9.5px] leading-relaxed text-[#9C9284]">연결하면 이 기기의 책과 기록이 그대로 이어집니다.</p>
                         </>
                       )}
                     </div>
@@ -786,9 +1072,28 @@ export default function App() {
                 )}
               </div>
 
+              {/* '책등' 전환 — 3안 목업에서 트리 아이콘이 있던 자리 */}
+              <button
+                onClick={toggleSpineMode}
+                aria-pressed={spineMode === 'real'}
+                title={spineMode === 'real' ? '책등 실사 모드 — 다시 누르면 그래픽 책등' : '책등 그래픽 모드 — 누르면 실사 책등'}
+                className={`flex items-center gap-1.5 h-8 pl-2 pr-2.5 rounded-full border text-[10.5px] font-semibold transition-all cursor-pointer ${spineMode === 'real'
+                  ? 'bg-[#7B5E43] border-[#684D36] text-[#FDF9F0] shadow-[inset_0_2px_5px_rgba(46,30,16,0.5),inset_0_-1px_0_rgba(255,255,255,0.14)] translate-y-[0.5px]'
+                  : 'bg-transparent border-[#CDBBA1] text-[#7B5E43] hover:bg-[#FCF5E4]'}`}
+              >
+                <HandSpineIcon className="w-[14px] h-[14px]" />
+                <span className="tracking-tight">책등</span>
+                <span
+                  aria-hidden="true"
+                  className={`w-1.5 h-1.5 rounded-full ${spineMode === 'real'
+                    ? 'bg-[#E9C46A] shadow-[0_0_0_1px_rgba(233,196,106,0.45)]'
+                    : 'bg-transparent border border-[#CDBBA1]'}`}
+                />
+              </button>
+
               <button
                 onClick={() => setCurrentTab('settings')}
-                className={`p-2 rounded-lg transition-colors cursor-pointer ${currentTab === 'settings' ? 'bg-[#EEF1EC] text-[#4F6354]' : 'text-[#8D938C] hover:bg-[#F4F2EC]'}`}
+                className={`p-2 rounded-lg transition-colors cursor-pointer ${currentTab === 'settings' ? 'bg-[#EBF1E6] text-[#55715E]' : 'text-[#857A6C] hover:bg-[#F5EFE2]'}`}
                 title="설정"
               >
                 <Settings className="w-4 h-4" />
@@ -798,29 +1103,29 @@ export default function App() {
 
           {/* 2행: 상단 탭 메뉴 (기존 하단바 자리) */}
           <div className="mt-2.5 flex items-stretch gap-2">
-            <div className="flex-1 min-w-0 md:max-w-md grid grid-cols-4 gap-1 p-1 rounded-2xl bg-white border border-[#EAE6DF] shadow-[0_1px_2px_rgba(30,35,32,0.03)]">
+            <div className="flex-1 min-w-0 md:max-w-md grid grid-cols-4 gap-1 p-1 rounded-2xl bg-white border border-[#EAE0CE] shadow-[0_1px_2px_rgba(30,35,32,0.03)]">
               <TopTab
-                icon={<Library className="w-[15px] h-[15px]" />}
+                icon={<HandShelfIcon />}
                 label="내 서재"
                 active={currentTab === 'tower'}
                 onClick={() => setCurrentTab('tower')}
               />
               <TopTab
-                icon={<BookOpen className="w-[15px] h-[15px]" />}
+                icon={<HandOpenBookIcon />}
                 label="내 책상"
                 active={currentTab === 'desk'}
                 badge={books.filter((b: any) => b.status === 'reading').length}
                 onClick={() => setCurrentTab('desk')}
               />
               <TopTab
-                icon={<Bookmark className="w-[15px] h-[15px]" />}
+                icon={<HandBookmarkIcon />}
                 label="읽을 책"
                 active={currentTab === 'wishlist'}
                 badge={books.filter((b: any) => b.status === 'wishlist').length}
                 onClick={() => setCurrentTab('wishlist')}
               />
               <TopTab
-                icon={<Calendar className="w-[15px] h-[15px]" />}
+                icon={<HandCalendarIcon />}
                 label="독서통계"
                 active={currentTab === 'record'}
                 onClick={() => setCurrentTab('record')}
@@ -828,7 +1133,7 @@ export default function App() {
             </div>
             <button
               onClick={() => { setAddIntent(currentTab === 'wishlist' ? 'wishlist' : 'reading'); setCurrentTab('search'); }}
-              className={`flex-shrink-0 w-[52px] md:w-[58px] rounded-2xl flex flex-col items-center justify-center gap-1 text-white transition-all cursor-pointer shadow-[0_4px_12px_-6px_rgba(79,99,84,0.65)] active:scale-[0.97] ${currentTab === 'search' ? 'bg-[#445747]' : 'bg-[#4F6354] hover:bg-[#445747]'}`}
+              className={`flex-shrink-0 w-[52px] md:w-[58px] rounded-2xl flex flex-col items-center justify-center gap-1 text-white transition-all cursor-pointer shadow-[0_4px_12px_-6px_rgba(79,99,84,0.65)] active:scale-[0.97] ${currentTab === 'search' ? 'bg-[#48624F]' : 'bg-[#55715E] hover:bg-[#48624F]'}`}
               title="책 추가하기"
             >
               <Plus className="w-[17px] h-[17px] stroke-[2.4]" />
@@ -848,7 +1153,7 @@ export default function App() {
           <div className="max-w-2xl mx-auto mb-3">
             <button
               onClick={() => setCurrentTab('tower')}
-              className="text-[11px] text-[#4F6354] bg-white hover:bg-[#F4F6F3] px-2.5 py-1.5 rounded-lg border border-[#EAE6DF] flex items-center gap-1 transition-colors cursor-pointer"
+              className="text-[11px] text-[#55715E] bg-white hover:bg-[#F1F5EC] px-2.5 py-1.5 rounded-lg border border-[#EAE0CE] flex items-center gap-1 transition-colors cursor-pointer"
             >
               <ChevronLeft className="w-3.5 h-3.5" /> 서재로
             </button>
@@ -862,6 +1167,7 @@ export default function App() {
             apiKey={apiKey}
             shelfPlate={shelfPlate}
             setTab={setCurrentTab}
+            spineMode={spineMode}
           />
         )}
         {currentTab === 'desk' && (
@@ -871,6 +1177,7 @@ export default function App() {
             user={user}
             setTab={setCurrentTab}
             onAdd={() => { setAddIntent('reading'); setCurrentTab('search'); }}
+            notify={notifyApp}
           />
         )}
         {currentTab === 'wishlist' && (
@@ -940,6 +1247,16 @@ export default function App() {
           />
         )}
       </main>
+
+      {/* 서재 전체 안내 — 탭을 옮겨도 잠깐 떠 있다 사라진다 */}
+      {appToast && (
+        <div className="fixed left-1/2 -translate-x-1/2 bottom-6 z-50 pointer-events-none px-4 w-full max-w-md">
+          <div className="mx-auto w-fit flex items-center gap-2 bg-[#2A2520]/93 text-[#FFFDF6] text-[11.5px] font-medium px-4 py-2.5 rounded-full shadow-lg backdrop-blur-sm">
+            <CheckCircle2 className="w-3.5 h-3.5 text-[#CBE0C4] flex-shrink-0" />
+            {appToast}
+          </div>
+        </div>
+      )}
       </>
       )}
 
@@ -953,27 +1270,27 @@ const WelcomeView = ({ onGoogle, onAnonymous, busy, notice, onDismissNotice }: a
     <div className="flex-1 flex items-center justify-center px-5 py-12">
       <div className="w-full max-w-[420px]">
         <div className="flex flex-col items-center text-center">
-          <div className="w-16 h-16 rounded-2xl bg-[#FBF7EE] border border-[#EDE4D3] flex items-center justify-center overflow-hidden shadow-[0_14px_32px_-20px_rgba(123,94,67,0.55)]">
+          <div className="w-16 h-16 rounded-2xl bg-[#FCF5E4] border border-[#EADFC9] flex items-center justify-center overflow-hidden shadow-[0_14px_32px_-20px_rgba(123,94,67,0.55)]">
             <img src={APP_LOGO} alt="서재 로고" className="w-[56px] h-[56px] object-contain select-none" draggable={false} />
           </div>
-          <p className="mt-6 text-[9.5px] tracking-[0.34em] text-[#A2A79F]">PRIVATE READING ARCHIVE</p>
-          <h1 className="mt-2.5 text-[26px] tracking-tight text-[#1E2320]">나의 서재</h1>
-          <p className="mt-3 text-[12.5px] leading-[1.85] text-[#6E746D]">
+          <p className="mt-6 text-[9.5px] tracking-[0.34em] text-[#9C9284]">PRIVATE READING ARCHIVE</p>
+          <h1 className="mt-2.5 text-[26px] tracking-tight text-[#2A2520]">나의 서재</h1>
+          <p className="mt-3 text-[12.5px] leading-[1.85] text-[#6B6157]">
             한 권씩 쌓이는 나만의 서가.<br />
             읽는 중인 책과 형광펜 기록까지, 어디서든 이어서.
           </p>
         </div>
 
-        <div className="mt-8 bg-white rounded-3xl border border-[#EAE6DF] p-6 shadow-[0_26px_54px_-32px_rgba(30,35,32,0.5)]">
+        <div className="mt-8 bg-white rounded-3xl border border-[#EAE0CE] p-6 shadow-[0_26px_54px_-32px_rgba(30,35,32,0.5)]">
           <button
             onClick={onGoogle}
             disabled={!!busy}
-            className="w-full h-12 rounded-xl bg-[#4F6354] hover:bg-[#445747] text-white text-[13px] font-semibold flex items-center justify-center gap-2.5 transition-colors cursor-pointer disabled:opacity-60 active:scale-[0.995]"
+            className="w-full h-12 rounded-xl bg-[#55715E] hover:bg-[#48624F] text-white text-[13px] font-semibold flex items-center justify-center gap-2.5 transition-colors cursor-pointer disabled:opacity-60 active:scale-[0.995]"
           >
             {busy === 'google' ? <Loader2 className="w-4 h-4 animate-spin" /> : <GoogleMark className="w-[18px] h-[18px]" />}
             Google 계정으로 시작하기
           </button>
-          <p className="mt-2.5 text-center text-[10.5px] text-[#A2A79F] tracking-tight">폰 · 아이패드 · 노트북 실시간 동기화</p>
+          <p className="mt-2.5 text-center text-[10.5px] text-[#9C9284] tracking-tight">폰 · 아이패드 · 노트북 실시간 동기화</p>
 
           <div className="my-5 flex items-center gap-3">
             <span className="h-px flex-1 bg-[#EFECE5]" />
@@ -984,7 +1301,7 @@ const WelcomeView = ({ onGoogle, onAnonymous, busy, notice, onDismissNotice }: a
           <button
             onClick={onAnonymous}
             disabled={!!busy}
-            className="w-full h-10 rounded-xl border border-[#EAE6DF] bg-[#FCFBF8] hover:bg-[#F7F6F2] text-[11.5px] font-medium text-[#8D938C] hover:text-[#4F6354] flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+            className="w-full h-10 rounded-xl border border-[#EAE0CE] bg-[#FFFCF4] hover:bg-[#F7F2E6] text-[11.5px] font-medium text-[#857A6C] hover:text-[#55715E] flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
           >
             {busy === 'anon' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
             로그인 없이 이 기기에서만 체험하기
@@ -994,14 +1311,14 @@ const WelcomeView = ({ onGoogle, onAnonymous, busy, notice, onDismissNotice }: a
 
         {notice && <AuthNotice notice={notice} onDismiss={onDismissNotice} className="mt-4" />}
 
-        <div className="mt-8 rounded-2xl border border-[#EFECE5] bg-[#FCFBF8] px-5 py-4">
+        <div className="mt-8 rounded-2xl border border-[#EFECE5] bg-[#FFFCF4] px-5 py-4">
           <ul className="space-y-2.5">
             {[
               ['📚', '20단계 책탑 — 읽은 책이 높이가 됩니다'],
               ['✍️', '사진 한 장으로 형광펜 발췌 · 노트 정리'],
               ['🫖', 'Gemini와 나누는 독서 모임 대화'],
             ].map(([emoji, text]: any) => (
-              <li key={text} className="flex items-start gap-2.5 text-[11px] text-[#6E746D] leading-relaxed">
+              <li key={text} className="flex items-start gap-2.5 text-[11px] text-[#6B6157] leading-relaxed">
                 <span className="text-[12px] leading-none mt-[2px]">{emoji}</span>
                 <span>{text}</span>
               </li>
@@ -1031,7 +1348,7 @@ const AuthNotice = ({ notice, onDismiss, className = '' }: any) => {
   if (!notice) return null;
   const isError = notice.tone === 'error';
   return (
-    <div className={`flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-[11.5px] leading-relaxed ${isError ? 'bg-[#FBF3F1] border-[#EEDCD6] text-[#8C4B3A]' : 'bg-[#F4F6F3] border-[#DFE5DC] text-[#46604F]'} ${className}`}>
+    <div className={`flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-[11.5px] leading-relaxed ${isError ? 'bg-[#FBF3F1] border-[#EEDCD6] text-[#8C4B3A]' : 'bg-[#F1F5EC] border-[#D8E2D3] text-[#46604F]'} ${className}`}>
       {isError
         ? <AlertCircle className="w-3.5 h-3.5 mt-[1px] flex-shrink-0" />
         : <CheckCircle2 className="w-3.5 h-3.5 mt-[1px] flex-shrink-0" />}
@@ -1048,19 +1365,79 @@ const TopTab = ({ icon, label, active, onClick, badge }: { icon: any, label: str
   <button
     onClick={onClick}
     className={`relative flex flex-col items-center justify-center gap-1 py-1.5 px-1 rounded-xl transition-all cursor-pointer ${active
-      ? 'bg-[#EEF1EC] text-[#3C4E41] shadow-[inset_0_0_0_1px_rgba(79,99,84,0.14)]'
-      : 'text-[#9A9F97] hover:bg-[#F7F6F2] hover:text-[#6E746D]'}`}
+      ? 'bg-white text-[#C6604E] shadow-[inset_0_0_0_1.5px_rgba(198,96,78,0.45),0_1px_2px_rgba(123,94,67,0.06)]'
+      : 'text-[#9C9182] hover:bg-[#F7F2E6] hover:text-[#6B6157]'}`}
   >
     <span className="relative leading-none">
       {icon}
       {badge && badge > 0 ? (
-        <span className="absolute -top-1.5 -right-2 min-w-[14px] bg-[#4F6354] text-white text-[9px] font-semibold px-1 py-[1px] rounded-full leading-none text-center">
+        <span className="absolute -top-1.5 -right-2 min-w-[14px] bg-[#C6604E] text-white text-[9px] font-semibold px-1 py-[1px] rounded-full leading-none text-center">
           {badge}
         </span>
       ) : null}
     </span>
     <span className={`text-[10.5px] leading-none tracking-tight whitespace-nowrap ${active ? 'font-semibold' : 'font-medium'}`}>{label}</span>
   </button>
+);
+
+// ── 손그림 아이콘 (미리캔버스·다이어리 감성 — 연필로 살짝 흔들며 그린 선) ──────
+const handIconProps = {
+  fill: 'none',
+  stroke: 'currentColor',
+  strokeWidth: 1.5,
+  strokeLinecap: 'round' as const,
+  strokeLinejoin: 'round' as const,
+  'aria-hidden': true
+};
+
+const HandShelfIcon = ({ className = 'w-[15px] h-[15px]' }: any) => (
+  <svg viewBox="0 0 24 24" className={className} {...handIconProps}>
+    <path d="M4.4 9.6c0-.4.3-.6.7-.6h3c.4 0 .7.2.7.6v9.2H4.4V9.6Z" />
+    <path d="M9.5 7.7c0-.4.3-.6.7-.6h3.1c.4 0 .7.2.7.6v11.1H9.5V7.7Z" />
+    <path d="M14.8 10c0-.4.3-.6.7-.6h3c.4 0 .7.2.7.6v8.8h-4.4V10Z" />
+    <path d="M3.2 19.3c4.7-.6 9.5-.6 14.2-.2 1.2.1 2.4.2 3.6.4" strokeWidth={1.7} />
+  </svg>
+);
+
+const HandOpenBookIcon = ({ className = 'w-[15px] h-[15px]' }: any) => (
+  <svg viewBox="0 0 24 24" className={className} {...handIconProps}>
+    <path d="M12 8c-1.8-1.1-3.9-1.5-6.1-1.3-.6.1-1 .5-1 1.1v8.7c0 .6.5 1 1.1.9 2.1-.2 4.2.2 6 1.2" />
+    <path d="M12 8c1.8-1.1 3.9-1.5 6.1-1.3.6.1 1 .5 1 1.1v8.7c0 .6-.5 1-1.1.9-2.1-.2-4.2.2-6 1.2" />
+    <path d="M12 8.1v10.5" strokeWidth={1.3} />
+  </svg>
+);
+
+const HandBookmarkIcon = ({ className = 'w-[15px] h-[15px]' }: any) => (
+  <svg viewBox="0 0 24 24" className={className} {...handIconProps}>
+    <path d="M7.6 4.9h8.8c.4 0 .7.3.7.7v13.5l-5.1-3.3-5.1 3.3V5.6c0-.4.3-.7.7-.7Z" />
+    <path d="M9.9 8.4c1.4-.2 2.8-.2 4.2 0" strokeWidth={1.2} />
+  </svg>
+);
+
+const HandCalendarIcon = ({ className = 'w-[15px] h-[15px]' }: any) => (
+  <svg viewBox="0 0 24 24" className={className} {...handIconProps}>
+    <path d="M4.7 7.5c0-.7.5-1.2 1.2-1.2h12.2c.7 0 1.2.5 1.2 1.2v10.9c0 .7-.5 1.2-1.2 1.2H5.9c-.7 0-1.2-.5-1.2-1.2V7.5Z" />
+    <path d="M5 10.5c4.5-.4 9.6-.4 14.1 0" strokeWidth={1.3} />
+    <path d="M8.5 4.3v3.1M15.5 4.3v3.1" strokeWidth={1.4} />
+    <path d="M8.6 13.7h.01M12 13.7h.01M15.4 13.7h.01" strokeWidth={2.1} />
+  </svg>
+);
+
+const HandSpineIcon = ({ className = 'w-[15px] h-[15px]' }: any) => (
+  <svg viewBox="0 0 24 24" className={className} {...handIconProps}>
+    <path d="M4.8 7.7c0-.4.3-.7.7-.7h2.2c.4 0 .7.3.7.7v9.4H4.8V7.7Z" />
+    <path d="M9.9 7.2l2.4-.6c.4-.1.7.1.8.5l2.1 9.1-2.9.7-2.4-9.7Z" />
+    <path d="M16.1 8.4c.1-.4.4-.6.8-.5l1.8.5c.4.1.6.4.5.8l-1.7 7.8-2.5-.7 1.1-7.9Z" />
+    <path d="M4.6 17.4c4.8-.5 9.6-.5 14.4 0" strokeWidth={1.6} />
+  </svg>
+);
+
+const HandSprigIcon = ({ className = 'w-3 h-3' }: any) => (
+  <svg viewBox="0 0 24 24" className={className} {...handIconProps}>
+    <path d="M12 20.2c0-5 .1-9.4.4-13.8" />
+    <path d="M12.4 9.6c-2.3-.2-4.1-1-5.4-2.4 2.1-.6 4.1-.2 5.7 1.2" />
+    <path d="M12.4 13.4c2.3-.4 4.1-1.3 5.2-2.8-2.1-.5-4.1 0-5.6 1.5" />
+  </svg>
 );
 
 // 선택 칩 (어디서 · 어떻게 읽을까요) — 여러 개 동시에 켜고 끌 수 있는 토글
@@ -1075,8 +1452,8 @@ const ChipGroup = ({ options, values, onToggle, ariaLabel }: { options: string[]
           aria-pressed={active}
           onClick={() => onToggle(option)}
           className={`px-3 py-1.5 rounded-full text-[11px] border transition-colors cursor-pointer ${active
-            ? 'bg-[#4F6354] border-[#4F6354] text-white font-semibold'
-            : 'bg-[#FCFBF8] border-[#EAE6DF] text-[#6E746D] font-medium hover:bg-[#F4F6F3]'}`}
+            ? 'bg-[#55715E] border-[#55715E] text-white font-semibold'
+            : 'bg-[#FFFCF4] border-[#EAE0CE] text-[#6B6157] font-medium hover:bg-[#F1F5EC]'}`}
         >
           {active && <span className="mr-1 text-[10px]">✓</span>}
           {option}
@@ -1124,7 +1501,7 @@ const StarRow = ({
   value,
   size = 13,
   className = '',
-  emptyClassName = 'text-[#DCD8CF]',
+  emptyClassName = 'text-[#DED4C3]',
   fillClassName = 'text-[#7B5E43]'
 }: any) => {
   const rating = normalizeRating(value);
@@ -1196,7 +1573,65 @@ const receiptDateLabel = (book: any, endDate?: any, startDate?: any): string => 
 };
 
 // [1] 책탑 뷰 (서재 메인)
-const BookTowerView = ({ books, onSelect, onAdd, apiKey, shelfPlate = 'YOUR BOOKSHELF' }: any) => {
+
+// 책탑의 책등 한 줄 — 실사 모드에서 책등 사진이 있는 책만 사진으로, 나머지는 그래픽 책등으로
+const BookSpineRow = ({ book, spineMode, heightPx, widthPercent, zIndex, isAbandoned, pageNum, onSelect }: any) => {
+  const [imageFailed, setImageFailed] = useState(false);
+  const color = book.spineColor || '#55715E';
+  const explicit = String(book.textColor || '').toUpperCase();
+  const textColor = explicit && explicit !== '#FFFFFF' && explicit !== SPINE_TEXT_LIGHT
+    ? explicit
+    : spineTextColor(color);
+  const usePhoto = spineMode === 'real' && !!book.spineImage && !imageFailed;
+
+  return (
+    <div
+      onClick={() => onSelect(book)}
+      className={`book-spine w-full cursor-pointer flex items-center justify-between px-4 text-xs font-semibold select-none overflow-hidden ${isAbandoned ? 'opacity-70' : ''}`}
+      style={{
+        backgroundColor: color,
+        width: `${widthPercent}%`,
+        height: `${heightPx}px`,
+        zIndex
+      }}
+      title={`${book.title} (${pageNum}쪽)`}
+    >
+      {usePhoto ? (
+        <>
+          <img
+            src={book.spineImage}
+            alt={`${book.title} 책등`}
+            onError={() => setImageFailed(true)}
+            draggable={false}
+            className="absolute inset-0 w-full h-full object-cover"
+          />
+          <span className="absolute inset-0 bg-gradient-to-r from-black/12 via-transparent to-black/12" />
+          <span className="relative z-10 ml-auto bg-[#FDF9F0]/85 text-[#5D5449] px-1.5 py-0.5 rounded text-[9.5px] font-medium tabular-nums border border-white/50">
+            {isAbandoned ? `${book.currentPage}p 중단` : `${book.pageCount}p`}
+          </span>
+        </>
+      ) : (
+        <>
+          <span className="truncate pr-3 tracking-tight" style={{ color: textColor }}>
+            {book.displayTitle || book.title}
+          </span>
+
+          <div className="flex items-center gap-2 flex-shrink-0 text-[10px]" style={{ color: textColor }}>
+            {isAbandoned ? (
+              <span className="bg-white/20 px-1.5 py-0.5 rounded border border-white/25 font-normal">
+                {book.currentPage}p 중단
+              </span>
+            ) : (
+              <span className="opacity-70 font-normal tabular-nums">{book.pageCount}p</span>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+};
+
+const BookTowerView = ({ books, onSelect, onAdd, apiKey, shelfPlate = 'YOUR BOOKSHELF', spineMode = 'graphic' }: any) => {
   const [periodFilter, setPeriodFilter] = useState<'all' | 'month' | 'year'>('all');
   const [typeFilter, setTypeFilter] = useState<'all' | 'finished' | 'abandoned'>('all');
   const [recommendModal, setRecommendModal] = useState(false);
@@ -1265,94 +1700,94 @@ const BookTowerView = ({ books, onSelect, onAdd, apiKey, shelfPlate = 'YOUR BOOK
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
       {/* 좌측: 높이 통계 */}
       <div className="lg:col-span-5 space-y-4">
-        <div className="bg-white p-6 rounded-2xl border border-[#EAE6DF] shadow-[0_1px_2px_rgba(30,35,32,0.03),0_12px_28px_-24px_rgba(30,35,32,0.25)]">
+        <div className="bg-white p-6 rounded-2xl border border-[#EAE0CE] shadow-[0_1px_2px_rgba(30,35,32,0.03),0_12px_28px_-24px_rgba(30,35,32,0.25)]">
           <div className="flex items-center justify-between mb-5">
-            <span className="text-[11px] font-medium text-[#8D938C] tracking-[0.12em] flex items-center gap-1.5">
-              <Layers className="w-3.5 h-3.5 text-[#4F6354]" /> 책탑 기록
+            <span className="text-[11px] font-medium text-[#857A6C] tracking-[0.12em] flex items-center gap-1.5">
+              <Layers className="w-3.5 h-3.5 text-[#55715E]" /> 책탑 기록
             </span>
-            <span className="text-[11px] text-[#6E746D] bg-[#F7F6F2] px-2.5 py-1 rounded-full border border-[#EAE6DF]">
+            <span className="text-[11px] text-[#6B6157] bg-[#F7F2E6] px-2.5 py-1 rounded-full border border-[#EAE0CE]">
               총 {filteredBooks.length}권
             </span>
           </div>
 
-          <p className="text-[11px] text-[#8D938C] mb-1.5">지금까지 쌓아 올린 책 높이</p>
+          <p className="text-[11px] text-[#857A6C] mb-1.5">지금까지 쌓아 올린 책 높이</p>
           <div className="flex items-baseline gap-1.5">
-            <span className="text-[42px] leading-none font-semibold tracking-tight text-[#1E2320] tabular-nums">
+            <span className="text-[42px] leading-none font-semibold tracking-tight text-[#2A2520] tabular-nums">
               {totalHeight.toFixed(2)}
             </span>
-            <span className="text-sm font-medium text-[#4F6354]">cm</span>
-            <span className="text-[11px] text-[#A2A79F] ml-1.5">{totalPages.toLocaleString()}쪽</span>
+            <span className="text-sm font-medium text-[#55715E]">cm</span>
+            <span className="text-[11px] text-[#9C9284] ml-1.5">{totalPages.toLocaleString()}쪽</span>
           </div>
 
           {/* 현재 등급 */}
-          <div className="mt-5 pt-4 border-t border-[#F0EDE6] flex items-center gap-3">
-            <div className="w-11 h-11 flex items-center justify-center text-xl bg-[#F7F8F5] rounded-xl border border-[#EAE6DF]">
+          <div className="mt-5 pt-4 border-t border-[#F1E9DB] flex items-center gap-3">
+            <div className="w-11 h-11 flex items-center justify-center text-xl bg-[#F3F6EE] rounded-xl border border-[#EAE0CE]">
               {currentMilestone.icon}
             </div>
             <div className="min-w-0">
-              <p className="text-[10px] text-[#A2A79F] tracking-[0.1em]">현재 등급</p>
-              <p className="text-[15px] font-semibold text-[#1E2320] truncate">{currentMilestone.name}</p>
+              <p className="text-[10px] text-[#9C9284] tracking-[0.1em]">현재 등급</p>
+              <p className="text-[15px] font-semibold text-[#2A2520] truncate">{currentMilestone.name}</p>
             </div>
-            <p className="ml-auto text-[11px] text-[#8D938C] text-right leading-snug max-w-[38%]">{currentMilestone.desc}</p>
+            <p className="ml-auto text-[11px] text-[#857A6C] text-right leading-snug max-w-[38%]">{currentMilestone.desc}</p>
           </div>
 
           {/* 다음 목표 */}
-          <div className="mt-4 pt-4 border-t border-[#F0EDE6]">
+          <div className="mt-4 pt-4 border-t border-[#F1E9DB]">
             {nextMilestone ? (
               <>
                 <div className="flex items-center justify-between mb-2">
-                  <span className="text-[11px] text-[#8D938C] flex items-center gap-1.5">
+                  <span className="text-[11px] text-[#857A6C] flex items-center gap-1.5">
                     <Target className="w-3.5 h-3.5 text-[#7B5E43]" /> 다음 등급
                   </span>
                   <span className="text-[11px] font-semibold text-[#7B5E43] tabular-nums">+{remainingCm.toFixed(2)}cm 남음</span>
                 </div>
                 <div className="flex items-center gap-2 mb-2.5">
                   <span className="text-base">{nextMilestone.icon}</span>
-                  <span className="text-[13px] font-semibold text-[#1E2320]">{nextMilestone.name}</span>
-                  <span className="text-[11px] text-[#A2A79F] ml-auto tabular-nums">{nextMilestone.heightStr}</span>
+                  <span className="text-[13px] font-semibold text-[#2A2520]">{nextMilestone.name}</span>
+                  <span className="text-[11px] text-[#9C9284] ml-auto tabular-nums">{nextMilestone.heightStr}</span>
                 </div>
-                <div className="w-full h-1.5 bg-[#F0EDE6] rounded-full overflow-hidden">
+                <div className="w-full h-1.5 bg-[#F1E9DB] rounded-full overflow-hidden">
                   <div
-                    className="h-full bg-[#4F6354] rounded-full transition-all duration-500"
+                    className="h-full bg-[#55715E] rounded-full transition-all duration-500"
                     style={{ width: `${Math.max(progressPct, totalHeight > 0 ? 2 : 0)}%` }}
                   />
                 </div>
                 <div className="flex items-center justify-between mt-1.5">
-                  <span className="text-[10px] text-[#A2A79F] tabular-nums">{Math.round(progressPct)}% 진행</span>
-                  <span className="text-[10px] text-[#A2A79F]">약 {remainingPages.toLocaleString()}쪽 더 읽으면 도달</span>
+                  <span className="text-[10px] text-[#9C9284] tabular-nums">{Math.round(progressPct)}% 진행</span>
+                  <span className="text-[10px] text-[#9C9284]">약 {remainingPages.toLocaleString()}쪽 더 읽으면 도달</span>
                 </div>
               </>
             ) : (
               <div className="flex items-center gap-2">
                 <span className="text-base">🏛️</span>
-                <p className="text-[11px] text-[#6E746D]">최고 등급에 도달했어요. 이제 쌓는 만큼 모두 기록입니다.</p>
+                <p className="text-[11px] text-[#6B6157]">최고 등급에 도달했어요. 이제 쌓는 만큼 모두 기록입니다.</p>
               </div>
             )}
           </div>
 
           <button
             onClick={() => setShowAllLevels(v => !v)}
-            className="mt-4 w-full text-[11px] text-[#6E746D] hover:text-[#1E2320] py-2 rounded-lg bg-[#FAF9F6] border border-[#F0EDE6] transition-colors cursor-pointer"
+            className="mt-4 w-full text-[11px] text-[#6B6157] hover:text-[#2A2520] py-2 rounded-lg bg-[#FDF9F0] border border-[#F1E9DB] transition-colors cursor-pointer"
           >
             {showAllLevels ? '등급표 접기' : `전체 ${HEIGHT_MILESTONES.length}단계 보기`}
           </button>
 
           {showAllLevels && (
-            <div className="mt-2 max-h-64 overflow-y-auto soft-scroll pr-1 divide-y divide-[#F3F1EA]">
+            <div className="mt-2 max-h-64 overflow-y-auto soft-scroll pr-1 divide-y divide-[#F3ECDF]">
               {HEIGHT_MILESTONES.map((m, i) => {
                 const reached = totalHeight >= m.at;
                 const isCurrent = i === milestoneIndex;
                 return (
                   <div
                     key={m.name}
-                    className={`flex items-center gap-2.5 py-2 px-1 ${isCurrent ? 'bg-[#F7F8F5] rounded-lg' : ''}`}
+                    className={`flex items-center gap-2.5 py-2 px-1 ${isCurrent ? 'bg-[#F3F6EE] rounded-lg' : ''}`}
                   >
-                    <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${reached ? 'bg-[#4F6354]' : 'bg-[#E2DED6]'}`} />
+                    <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${reached ? 'bg-[#55715E]' : 'bg-[#E4DAC8]'}`} />
                     <span className={`text-sm ${reached ? '' : 'grayscale opacity-50'}`}>{m.icon}</span>
-                    <span className={`text-[12px] truncate ${isCurrent ? 'font-semibold text-[#1E2320]' : reached ? 'text-[#4A5048]' : 'text-[#A2A79F]'}`}>
+                    <span className={`text-[12px] truncate ${isCurrent ? 'font-semibold text-[#2A2520]' : reached ? 'text-[#4E463C]' : 'text-[#9C9284]'}`}>
                       {m.name}
                     </span>
-                    <span className="ml-auto text-[10px] text-[#A2A79F] tabular-nums flex-shrink-0">{m.heightStr}</span>
+                    <span className="ml-auto text-[10px] text-[#9C9284] tabular-nums flex-shrink-0">{m.heightStr}</span>
                   </div>
                 );
               })}
@@ -1361,43 +1796,43 @@ const BookTowerView = ({ books, onSelect, onAdd, apiKey, shelfPlate = 'YOUR BOOK
         </div>
 
         {/* AI 추천 배너 */}
-        <div className="bg-white p-4 rounded-2xl border border-[#EAE6DF] flex items-center justify-between gap-3">
+        <div className="bg-white p-4 rounded-2xl border border-[#EAE0CE] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-[#F7F8F5] border border-[#EAE6DF] flex items-center justify-center flex-shrink-0">
+            <div className="w-8 h-8 rounded-lg bg-[#F3F6EE] border border-[#EAE0CE] flex items-center justify-center flex-shrink-0">
               <Sparkles className="w-4 h-4 text-[#7B5E43]" />
             </div>
             <div className="min-w-0">
-              <p className="text-[12px] font-semibold text-[#1E2320] truncate">취향 맞춤 AI 도서 추천</p>
-              <p className="text-[11px] text-[#8D938C] truncate">다 읽은 책을 분석해 새 책을 제안해요</p>
+              <p className="text-[12px] font-semibold text-[#2A2520] truncate">취향 맞춤 AI 도서 추천</p>
+              <p className="text-[11px] text-[#857A6C] truncate">다 읽은 책을 분석해 새 책을 제안해요</p>
             </div>
           </div>
           <button
             onClick={handleAiRecommend}
-            className="text-[11px] font-medium bg-[#1E2320] hover:bg-[#333934] text-white px-3 py-2 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+            className="text-[11px] font-medium bg-[#2A2520] hover:bg-[#3B352E] text-white px-3 py-2 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
           >
             추천받기
           </button>
         </div>
 
         {/* 필터 */}
-        <div className="bg-white p-2.5 rounded-2xl border border-[#EAE6DF] space-y-2">
+        <div className="bg-white p-2.5 rounded-2xl border border-[#EAE0CE] space-y-2">
           <div className="flex gap-1">
             {(['all', 'month', 'year'] as const).map(p => (
               <button
                 key={p}
                 onClick={() => setPeriodFilter(p)}
-                className={`flex-1 py-1.5 text-[11px] rounded-lg transition-colors cursor-pointer ${periodFilter === p ? 'bg-[#1E2320] text-white font-semibold' : 'text-[#6E746D] hover:bg-[#F7F6F2]'}`}
+                className={`flex-1 py-1.5 text-[11px] rounded-lg transition-colors cursor-pointer ${periodFilter === p ? 'bg-[#55715E] text-[#FFFDF6] font-semibold shadow-[0_1px_2px_rgba(85,113,94,0.25)]' : 'text-[#6B6157] hover:bg-[#F7F2E6]'}`}
               >
                 {p === 'all' ? '전체' : p === 'month' ? '이번 달' : '올해'}
               </button>
             ))}
           </div>
-          <div className="flex gap-1 pt-1.5 border-t border-[#F3F1EA]">
+          <div className="flex gap-1 pt-1.5 border-t border-[#F3ECDF]">
             {(['all', 'finished', 'abandoned'] as const).map(t => (
               <button
                 key={t}
                 onClick={() => setTypeFilter(t)}
-                className={`flex-1 py-1.5 text-[11px] rounded-lg transition-colors cursor-pointer ${typeFilter === t ? 'bg-[#F7F8F5] text-[#4F6354] font-semibold border border-[#DFE5DC]' : 'text-[#8D938C] hover:bg-[#F7F6F2] border border-transparent'}`}
+                className={`flex-1 py-1.5 text-[11px] rounded-lg transition-colors cursor-pointer ${typeFilter === t ? 'bg-white text-[#C6604E] font-semibold border border-[#E9C9BF] shadow-[0_1px_2px_rgba(198,96,78,0.08)]' : 'text-[#857A6C] hover:bg-[#F7F2E6] border border-transparent'}`}
               >
                 {t === 'all' ? '모두' : t === 'finished' ? '완독' : '읽다 만 책'}
               </button>
@@ -1409,13 +1844,13 @@ const BookTowerView = ({ books, onSelect, onAdd, apiKey, shelfPlate = 'YOUR BOOK
       {/* 우측: 책탑 */}
       <div className="lg:col-span-7 flex flex-col items-center">
         {filteredBooks.length === 0 ? (
-          <div className="w-full text-center py-20 px-6 bg-white border border-dashed border-[#E2DED6] rounded-2xl">
-            <BookOpen className="w-10 h-10 text-[#C9CEC6] mx-auto mb-3" />
-            <p className="text-sm font-semibold text-[#1E2320] mb-1">쌓인 책이 아직 없어요</p>
-            <p className="text-[11px] text-[#8D938C] mb-5">책을 읽고 기록하면 서재에 책등이 차곡차곡 쌓여요.</p>
+          <div className="w-full text-center py-20 px-6 bg-white border border-dashed border-[#E4DAC8] rounded-2xl">
+            <BookOpen className="w-10 h-10 text-[#C6BCAA] mx-auto mb-3" />
+            <p className="text-sm font-semibold text-[#2A2520] mb-1">쌓인 책이 아직 없어요</p>
+            <p className="text-[11px] text-[#857A6C] mb-5">책을 읽고 기록하면 서재에 책등이 차곡차곡 쌓여요.</p>
             <button
               onClick={onAdd}
-              className="bg-[#4F6354] text-white px-4 py-2.5 rounded-xl text-[11px] font-medium hover:bg-[#445747] transition-colors cursor-pointer"
+              className="bg-[#55715E] text-white px-4 py-2.5 rounded-xl text-[11px] font-medium hover:bg-[#48624F] transition-colors cursor-pointer"
             >
               + 첫 번째 책 기록하기
             </button>
@@ -1433,39 +1868,24 @@ const BookTowerView = ({ books, onSelect, onAdd, apiKey, shelfPlate = 'YOUR BOOK
                 const widthPercent = 88 + (book.id.charCodeAt(0) % 12);
 
                 return (
-                  <div
+                  <BookSpineRow
                     key={book.id}
-                    onClick={() => onSelect(book)}
-                    className={`book-spine w-full cursor-pointer flex items-center justify-between px-4 text-xs font-semibold text-white select-none ${isAbandoned ? 'opacity-70' : ''}`}
-                    style={{
-                      backgroundColor: book.spineColor || '#5D7264',
-                      width: `${widthPercent}%`,
-                      height: `${heightPx}px`,
-                      zIndex: idx + 1
-                    }}
-                    title={`${book.title} (${pageNum}쪽)`}
-                  >
-                    <span className="truncate pr-3 tracking-tight">
-                      {book.displayTitle || book.title}
-                    </span>
-
-                    <div className="flex items-center gap-2 flex-shrink-0 text-[10px]">
-                      {isAbandoned ? (
-                        <span className="bg-white/15 text-white/90 px-1.5 py-0.5 rounded border border-white/20 font-normal">
-                          {book.currentPage}p 중단
-                        </span>
-                      ) : (
-                        <span className="opacity-70 font-normal tabular-nums">{book.pageCount}p</span>
-                      )}
-                    </div>
-                  </div>
+                    book={book}
+                    spineMode={spineMode}
+                    heightPx={heightPx}
+                    widthPercent={widthPercent}
+                    zIndex={idx + 1}
+                    isAbandoned={isAbandoned}
+                    pageNum={pageNum}
+                    onSelect={onSelect}
+                  />
                 );
               })}
             </div>
 
             {/* 자연 오크 선반 */}
             <div className="w-full max-w-lg wood-shelf h-6 rounded-[3px] flex items-center justify-center border-t border-white/60">
-              <span className="text-[9px] tracking-[0.28em] text-[#8A7358] font-medium">
+              <span className="text-[9px] tracking-[0.28em] text-[#8A6A48] font-medium">
                 {shelfPlate}
               </span>
             </div>
@@ -1476,27 +1896,27 @@ const BookTowerView = ({ books, onSelect, onAdd, apiKey, shelfPlate = 'YOUR BOOK
 
       {/* AI 책 추천 모달 */}
       {recommendModal && (
-        <div className="fixed inset-0 bg-[#1E2320]/35 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white max-w-lg w-full p-6 rounded-2xl border border-[#EAE6DF] shadow-2xl max-h-[85vh] flex flex-col">
+        <div className="fixed inset-0 bg-[#2A2520]/35 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white max-w-lg w-full p-6 rounded-2xl border border-[#EAE0CE] shadow-2xl max-h-[85vh] flex flex-col">
             <div className="flex items-center justify-between mb-4">
-              <h3 className="font-semibold text-[15px] flex items-center gap-2 text-[#1E2320]">
+              <h3 className="font-semibold text-[15px] flex items-center gap-2 text-[#2A2520]">
                 <Sparkles className="w-4 h-4 text-[#7B5E43]" /> 서재지기의 맞춤 도서 추천
               </h3>
-              <button onClick={() => setRecommendModal(false)} className="text-[#A2A79F] hover:text-[#1E2320] cursor-pointer">
+              <button onClick={() => setRecommendModal(false)} className="text-[#9C9284] hover:text-[#2A2520] cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="flex-1 overflow-y-auto text-[13px] leading-[1.7] whitespace-pre-wrap p-4 bg-[#FAF9F6] rounded-xl border border-[#F0EDE6] text-[#3A403A] soft-scroll">
+            <div className="flex-1 overflow-y-auto text-[13px] leading-[1.7] whitespace-pre-wrap p-4 bg-[#FDF9F0] rounded-xl border border-[#F1E9DB] text-[#423B33] soft-scroll">
               {isRecLoading ? (
                 <div className="flex flex-col items-center justify-center py-12 gap-3">
-                  <Loader2 className="animate-spin text-[#4F6354]" size={26} />
-                  <p className="text-[11px] text-[#8D938C]">읽으신 책들의 결을 분석하고 있어요...</p>
+                  <Loader2 className="animate-spin text-[#55715E]" size={26} />
+                  <p className="text-[11px] text-[#857A6C]">읽으신 책들의 결을 분석하고 있어요...</p>
                 </div>
               ) : recommendText}
             </div>
             <button
               onClick={() => setRecommendModal(false)}
-              className="mt-4 w-full bg-[#1E2320] hover:bg-[#333934] text-white py-3 rounded-xl text-[12px] font-medium cursor-pointer transition-colors"
+              className="mt-4 w-full bg-[#2A2520] hover:bg-[#3B352E] text-white py-3 rounded-xl text-[12px] font-medium cursor-pointer transition-colors"
             >
               닫기
             </button>
@@ -1508,15 +1928,16 @@ const BookTowerView = ({ books, onSelect, onAdd, apiKey, shelfPlate = 'YOUR BOOK
 };
 
 // [2] 내 책상 (읽고 있는 책 뷰)
-const DeskView = ({ books, onSelect, user, setTab, onAdd }: any) => {
+const DeskView = ({ books, onSelect, user, setTab, onAdd, notify }: any) => {
   const readingBooks = books.filter((b: any) => b.status === 'reading');
   const [abandonModal, setAbandonModal] = useState<any>(null);
   const [currentPage, setCurrentPage] = useState('');
   const [reason, setReason] = useState('');
   // 다 읽음 — 서재에 꽂기 전에 책등 색·제목을 고르는 모달
   const [finishModal, setFinishModal] = useState<any>(null);
-  const [finishColor, setFinishColor] = useState('#5D7264');
+  const [finishColor, setFinishColor] = useState('#55715E');
   const [finishTitle, setFinishTitle] = useState('');
+  const [finishImage, setFinishImage] = useState('');
   const [isFinishing, setIsFinishing] = useState(false);
 
   // 잠시 덮어두기 (읽다 만 책 처리)
@@ -1538,22 +1959,46 @@ const DeskView = ({ books, onSelect, user, setTab, onAdd }: any) => {
     setFinishModal(book);
     setFinishColor(book.spineColor || getRandomColor());
     setFinishTitle(book.displayTitle || book.title || '');
+    setFinishImage(book.spineImage || '');
   };
 
-  // 완독 확정 (책상 -> 서재로): 고른 책등 색·제목까지 함께 저장
+  // 완독 확정 (책상 -> 서재로): 책등 색·제목 + 등장인물·스케치를 독서 노트에 합본
   const handleFinish = async () => {
     if (!user || !finishModal || isFinishing) return;
     setIsFinishing(true);
     try {
       const bookRef = doc(db, 'users', user.uid, 'books', finishModal.id);
-      await setDoc(bookRef, {
+      const characters = Array.isArray(finishModal.characters) ? finishModal.characters : [];
+      const relations = Array.isArray(finishModal.relations) ? finishModal.relations : [];
+      const charactersHtml = buildCharactersHtml(characters, relations);
+      const sketchHtml = buildSketchHtml(finishModal.sketchImage);
+      let mergedNote = String(finishModal.noteHtml || '');
+      if (charactersHtml) mergedNote = mergeBlockIntoNote(mergedNote, CHARS_BLOCK_START, CHARS_BLOCK_END, charactersHtml);
+      if (sketchHtml) mergedNote = mergeBlockIntoNote(mergedNote, SKETCH_BLOCK_START, SKETCH_BLOCK_END, sketchHtml);
+
+      const patch: any = {
         status: 'finished',
         endDate: todayLocalKey(),
         spineColor: finishColor,
         displayTitle: finishTitle.trim() || finishModal.title
-      }, { merge: true });
+      };
+      if (finishImage !== (finishModal.spineImage || '')) patch.spineImage = finishImage;
+      if (charactersHtml || sketchHtml) {
+        patch.noteHtml = mergedNote;
+        patch.charactersMerged = true;
+      }
+
+      await setDoc(bookRef, patch, { merge: true });
+      const pieces: string[] = [];
+      if (charactersHtml) pieces.push(`등장인물 ${characters.length}명`);
+      if (sketchHtml) pieces.push('스케치 메모');
       setFinishModal(null);
       setTab('tower');
+      if (notify) {
+        notify(pieces.length > 0
+          ? `${pieces.join(' · ')}을 독서 노트에 함께 담아 서재에 꽂았어요`
+          : '서재에 꽂았어요');
+      }
     } catch (e) {
       console.error(e);
       alert('서재에 꽂지 못했어요. 잠시 후 다시 시도해 주세요.');
@@ -1570,7 +2015,7 @@ const DeskView = ({ books, onSelect, user, setTab, onAdd }: any) => {
         action={
           <button
             onClick={onAdd}
-            className="text-[11px] bg-[#4F6354] text-white px-3.5 py-2 rounded-lg font-medium hover:bg-[#445747] transition-colors cursor-pointer whitespace-nowrap"
+            className="text-[11px] bg-[#55715E] text-white px-3.5 py-2 rounded-lg font-medium hover:bg-[#48624F] transition-colors cursor-pointer whitespace-nowrap"
           >
             + 책 꺼내기
           </button>
@@ -1578,13 +2023,13 @@ const DeskView = ({ books, onSelect, user, setTab, onAdd }: any) => {
       />
 
       {readingBooks.length === 0 ? (
-        <div className="text-center py-16 px-6 bg-white border border-dashed border-[#E2DED6] rounded-2xl">
-          <BookOpen className="w-9 h-9 text-[#C9CEC6] mx-auto mb-3" />
-          <p className="font-semibold text-[#1E2320] text-[13px]">지금 책상 위에 펼쳐진 책이 없어요.</p>
-          <p className="text-[11px] text-[#8D938C] mt-1 mb-4">읽기 시작한 책을 추가해 진도를 기록해보세요.</p>
+        <div className="text-center py-16 px-6 bg-white border border-dashed border-[#E4DAC8] rounded-2xl">
+          <BookOpen className="w-9 h-9 text-[#C6BCAA] mx-auto mb-3" />
+          <p className="font-semibold text-[#2A2520] text-[13px]">지금 책상 위에 펼쳐진 책이 없어요.</p>
+          <p className="text-[11px] text-[#857A6C] mt-1 mb-4">읽기 시작한 책을 추가해 진도를 기록해보세요.</p>
           <button
             onClick={onAdd}
-            className="text-[11px] bg-[#F7F8F5] border border-[#DFE5DC] text-[#4F6354] px-4 py-2 rounded-xl font-medium cursor-pointer hover:bg-[#EEF1EC] transition-colors"
+            className="text-[11px] bg-[#F3F6EE] border border-[#D8E2D3] text-[#55715E] px-4 py-2 rounded-xl font-medium cursor-pointer hover:bg-[#EBF1E6] transition-colors"
           >
             새 책 등록하기
           </button>
@@ -1599,53 +2044,53 @@ const DeskView = ({ books, onSelect, user, setTab, onAdd }: any) => {
             return (
               <div
                 key={book.id}
-                className="bg-white p-5 rounded-2xl border border-[#EAE6DF] shadow-[0_1px_2px_rgba(30,35,32,0.03)] hover:shadow-[0_8px_24px_-16px_rgba(30,35,32,0.3)] transition-shadow flex flex-col gap-4"
+                className="bg-white p-5 rounded-2xl border border-[#EAE0CE] shadow-[0_1px_2px_rgba(30,35,32,0.03)] hover:shadow-[0_8px_24px_-16px_rgba(30,35,32,0.3)] transition-shadow flex flex-col gap-4"
               >
                 <div className="flex gap-4 cursor-pointer" onClick={() => onSelect(book)}>
                   {book.thumbnail ? (
-                    <img src={book.thumbnail} alt="cover" className="w-16 h-24 object-cover rounded-md shadow-sm border border-[#EAE6DF] flex-shrink-0" />
+                    <img src={book.thumbnail} alt="cover" className="w-16 h-24 object-cover rounded-md shadow-sm border border-[#EAE0CE] flex-shrink-0" />
                   ) : (
-                    <div className="w-16 h-24 bg-[#F7F6F2] rounded-md flex items-center justify-center text-[10px] text-[#A2A79F] flex-shrink-0 border border-[#EAE6DF]">
+                    <div className="w-16 h-24 bg-[#F7F2E6] rounded-md flex items-center justify-center text-[10px] text-[#9C9284] flex-shrink-0 border border-[#EAE0CE]">
                       표지 없음
                     </div>
                   )}
                   <div className="flex-1 min-w-0">
-                    <h3 className="font-semibold text-[14px] truncate mb-1 text-[#1E2320]">{book.title}</h3>
-                    <p className="text-[11px] text-[#8D938C] truncate mb-2.5">{book.authors} · {book.publisher}</p>
+                    <h3 className="font-semibold text-[14px] truncate mb-1 text-[#2A2520]">{book.title}</h3>
+                    <p className="text-[11px] text-[#857A6C] truncate mb-2.5">{book.authors} · {book.publisher}</p>
                     {book.wishMemo && (
-                      <p className="text-[10.5px] leading-relaxed text-[#7B5E43] bg-[#FBF9F4] border-l-2 border-[#EADFD0] rounded-r-md pl-2.5 pr-2 py-1.5 mb-3 memo-clamp memo-clamp-2 whitespace-pre-line">
+                      <p className="text-[10.5px] leading-relaxed text-[#7B5E43] bg-[#FCF6E9] border-l-2 border-[#E7D8C2] rounded-r-md pl-2.5 pr-2 py-1.5 mb-3 memo-clamp memo-clamp-2 whitespace-pre-line">
                         {book.wishMemo}
                       </p>
                     )}
 
                     <div className="space-y-1.5">
-                      <div className="flex justify-between text-[11px] text-[#8D938C]">
+                      <div className="flex justify-between text-[11px] text-[#857A6C]">
                         <span>진도율</span>
-                        <span className="font-semibold text-[#1E2320] tabular-nums">{cur} / {pages}쪽 · {progressPct}%</span>
+                        <span className="font-semibold text-[#2A2520] tabular-nums">{cur} / {pages}쪽 · {progressPct}%</span>
                       </div>
-                      <div className="w-full bg-[#F1EFE9] h-1.5 rounded-full overflow-hidden">
-                        <div className="bg-[#4F6354] h-full rounded-full transition-all" style={{ width: `${progressPct}%` }} />
+                      <div className="w-full bg-[#F1EADC] h-1.5 rounded-full overflow-hidden">
+                        <div className="bg-[#55715E] h-full rounded-full transition-all" style={{ width: `${progressPct}%` }} />
                       </div>
                     </div>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 pt-3 border-t border-[#F3F1EA]">
+                <div className="flex items-center gap-2 pt-3 border-t border-[#F3ECDF]">
                   <button
                     onClick={() => setAbandonModal(book)}
-                    className="flex-1 py-2 text-[11px] font-medium text-[#8D938C] hover:bg-[#FAF9F6] rounded-lg transition-colors cursor-pointer border border-[#EAE6DF]"
+                    className="flex-1 py-2 text-[11px] font-medium text-[#857A6C] hover:bg-[#FDF9F0] rounded-lg transition-colors cursor-pointer border border-[#EAE0CE]"
                   >
                     잠시 덮어두기
                   </button>
                   <button
                     onClick={() => openFinishModal(book)}
-                    className="flex-1 py-2 text-[11px] font-medium text-[#4F6354] bg-[#F4F6F3] hover:bg-[#EEF1EC] rounded-lg transition-colors cursor-pointer border border-[#DFE5DC]"
+                    className="flex-1 py-2 text-[11px] font-medium text-[#55715E] bg-[#F1F5EC] hover:bg-[#EBF1E6] rounded-lg transition-colors cursor-pointer border border-[#D8E2D3]"
                   >
                     다 읽었어요
                   </button>
                   <button
                     onClick={() => onSelect(book)}
-                    className="flex-1 py-2 text-[11px] font-semibold text-white bg-[#1E2320] hover:bg-[#333934] rounded-lg transition-colors cursor-pointer"
+                    className="flex-1 py-2 text-[11px] font-semibold text-white bg-[#2A2520] hover:bg-[#3B352E] rounded-lg transition-colors cursor-pointer"
                   >
                     기록하기
                   </button>
@@ -1658,44 +2103,44 @@ const DeskView = ({ books, onSelect, user, setTab, onAdd }: any) => {
 
       {/* 잠시 덮어두기 모달 */}
       {abandonModal && (
-        <div className="fixed inset-0 bg-[#1E2320]/35 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white max-w-sm w-full p-6 rounded-2xl border border-[#EAE6DF] shadow-2xl">
-            <h3 className="font-semibold text-[15px] mb-2 text-[#1E2320]">책 잠시 덮어두기</h3>
-            <p className="text-[11px] text-[#8D938C] mb-4 leading-relaxed">
-              언제든 서재에서 다시 펼칠 수 있어요. 서재의 책을 열면 <span className="font-semibold text-[#4F6354]">'다시 읽기'</span>로 내 책상에 다시 꺼낼 수 있고, 지금까지 읽은 쪽수만큼 서재 책탑에 반영됩니다.
+        <div className="fixed inset-0 bg-[#2A2520]/35 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white max-w-sm w-full p-6 rounded-2xl border border-[#EAE0CE] shadow-2xl">
+            <h3 className="font-semibold text-[15px] mb-2 text-[#2A2520]">책 잠시 덮어두기</h3>
+            <p className="text-[11px] text-[#857A6C] mb-4 leading-relaxed">
+              언제든 서재에서 다시 펼칠 수 있어요. 서재의 책을 열면 <span className="font-semibold text-[#55715E]">'다시 읽기'</span>로 내 책상에 다시 꺼낼 수 있고, 지금까지 읽은 쪽수만큼 서재 책탑에 반영됩니다.
             </p>
             <div className="space-y-3 mb-5">
               <div>
-                <label className="block text-[11px] font-medium mb-1 text-[#6E746D]">몇 쪽까지 읽으셨나요?</label>
+                <label className="block text-[11px] font-medium mb-1 text-[#6B6157]">몇 쪽까지 읽으셨나요?</label>
                 <input
                   type="number"
                   value={currentPage}
                   onChange={e => setCurrentPage(e.target.value)}
                   placeholder={`예: 85 (총 ${abandonModal.pageCount || 280}쪽)`}
-                  className="w-full p-2.5 bg-[#FAF9F6] border border-[#EAE6DF] rounded-lg text-[13px] focus:outline-none focus:border-[#4F6354] focus:bg-white"
+                  className="w-full p-2.5 bg-[#FDF9F0] border border-[#EAE0CE] rounded-lg text-[13px] focus:outline-none focus:border-[#55715E] focus:bg-white"
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-medium mb-1 text-[#6E746D]">덮어두는 이유 (선택)</label>
+                <label className="block text-[11px] font-medium mb-1 text-[#6B6157]">덮어두는 이유 (선택)</label>
                 <input
                   type="text"
                   value={reason}
                   onChange={e => setReason(e.target.value)}
                   placeholder="예: 문체가 안 맞아서, 나중에 다시 읽으려고"
-                  className="w-full p-2.5 bg-[#FAF9F6] border border-[#EAE6DF] rounded-lg text-[13px] focus:outline-none focus:border-[#4F6354] focus:bg-white"
+                  className="w-full p-2.5 bg-[#FDF9F0] border border-[#EAE0CE] rounded-lg text-[13px] focus:outline-none focus:border-[#55715E] focus:bg-white"
                 />
               </div>
             </div>
             <div className="flex gap-2">
               <button
                 onClick={() => setAbandonModal(null)}
-                className="flex-1 py-2.5 bg-white border border-[#EAE6DF] rounded-xl text-[11px] font-medium text-[#6E746D] cursor-pointer hover:bg-[#FAF9F6]"
+                className="flex-1 py-2.5 bg-white border border-[#EAE0CE] rounded-xl text-[11px] font-medium text-[#6B6157] cursor-pointer hover:bg-[#FDF9F0]"
               >
                 취소
               </button>
               <button
                 onClick={handleAbandon}
-                className="flex-1 py-2.5 bg-[#1E2320] text-white rounded-xl text-[11px] font-semibold hover:bg-[#333934] cursor-pointer"
+                className="flex-1 py-2.5 bg-[#2A2520] text-white rounded-xl text-[11px] font-semibold hover:bg-[#3B352E] cursor-pointer"
               >
                 서재로 보내기
               </button>
@@ -1706,12 +2151,12 @@ const DeskView = ({ books, onSelect, user, setTab, onAdd }: any) => {
 
       {/* 다 읽음 · 서재에 꽂기(책등 꾸미기) 모달 */}
       {finishModal && (
-        <div className="fixed inset-0 bg-[#1E2320]/35 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white max-w-md w-full p-6 rounded-2xl border border-[#EAE6DF] shadow-2xl max-h-[88vh] overflow-y-auto soft-scroll">
-            <p className="text-[10px] tracking-[0.14em] text-[#A2A79F] mb-1">다 읽은 책</p>
-            <h3 className="font-semibold text-[15px] mb-1 text-[#1E2320]">서재에 꽂기 · 책등 꾸미기</h3>
-            <p className="text-[11px] text-[#8D938C] mb-4 leading-relaxed">
-              <span className="font-semibold text-[#3A403A]">{finishModal.title}</span> — 다 읽었어요. 서재 책탑에 꽂힐 책등 색과 제목을 정해 주세요.
+        <div className="fixed inset-0 bg-[#2A2520]/35 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white max-w-md w-full p-6 rounded-2xl border border-[#EAE0CE] shadow-2xl max-h-[88vh] overflow-y-auto soft-scroll">
+            <p className="text-[10px] tracking-[0.14em] text-[#9C9284] mb-1">다 읽은 책</p>
+            <h3 className="font-semibold text-[15px] mb-1 text-[#2A2520]">서재에 꽂기 · 책등 꾸미기</h3>
+            <p className="text-[11px] text-[#857A6C] mb-4 leading-relaxed">
+              <span className="font-semibold text-[#423B33]">{finishModal.title}</span> — 다 읽었어요. 서재 책탑에 꽂힐 책등 색과 제목을 정해 주세요.
             </p>
             <SpineStyleEditor
               title={finishTitle}
@@ -1719,18 +2164,28 @@ const DeskView = ({ books, onSelect, user, setTab, onAdd }: any) => {
               onTitleChange={setFinishTitle}
               color={finishColor}
               onColorChange={setFinishColor}
+              coverUrl={finishModal.thumbnail || ''}
+              spineImage={finishImage}
+              onSpineImageChange={setFinishImage}
             />
+            {((finishModal.characters || []).length > 0 || finishModal.sketchImage) && (
+              <p className="mt-3 text-[10px] leading-relaxed text-[#857A6C] bg-[#FCF6E9] border border-[#F1E9DB] rounded-lg px-3 py-2">
+                {finishModal.characters?.length > 0 && `등장인물 ${finishModal.characters.length}명`}
+                {finishModal.characters?.length > 0 && finishModal.sketchImage ? '과 ' : ''}
+                {finishModal.sketchImage ? '스케치 메모' : ''}가 독서 노트에 함께 정리됩니다.
+              </p>
+            )}
             <div className="flex gap-2 mt-5">
               <button
                 onClick={() => setFinishModal(null)}
-                className="flex-1 py-2.5 bg-white border border-[#EAE6DF] rounded-xl text-[11px] font-medium text-[#6E746D] cursor-pointer hover:bg-[#FAF9F6]"
+                className="flex-1 py-2.5 bg-white border border-[#EAE0CE] rounded-xl text-[11px] font-medium text-[#6B6157] cursor-pointer hover:bg-[#FDF9F0]"
               >
                 취소
               </button>
               <button
                 onClick={handleFinish}
                 disabled={isFinishing}
-                className="flex-1 py-2.5 bg-[#1E2320] text-white rounded-xl text-[11px] font-semibold hover:bg-[#333934] cursor-pointer disabled:opacity-60 flex items-center justify-center gap-1.5"
+                className="flex-1 py-2.5 bg-[#2A2520] text-white rounded-xl text-[11px] font-semibold hover:bg-[#3B352E] cursor-pointer disabled:opacity-60 flex items-center justify-center gap-1.5"
               >
                 {isFinishing ? <Loader2 className="w-3 h-3 animate-spin" /> : <Bookmark className="w-3 h-3" />}
                 서재에 꽂기
@@ -1877,7 +2332,7 @@ const BookSearchView = ({ onSelectForAdd }: any) => {
         action={
           <button
             onClick={() => setManualMode(!manualMode)}
-            className="text-[11px] text-[#4F6354] bg-[#F4F6F3] border border-[#DFE5DC] px-3 py-1.5 rounded-lg hover:bg-[#EEF1EC] cursor-pointer whitespace-nowrap transition-colors"
+            className="text-[11px] text-[#55715E] bg-[#F1F5EC] border border-[#D8E2D3] px-3 py-1.5 rounded-lg hover:bg-[#EBF1E6] cursor-pointer whitespace-nowrap transition-colors"
           >
             {manualMode ? '검색 모드' : '직접 입력'}
           </button>
@@ -1885,40 +2340,40 @@ const BookSearchView = ({ onSelectForAdd }: any) => {
       />
 
       {manualMode ? (
-        <div className="bg-white p-6 rounded-2xl border border-[#EAE6DF] space-y-4">
-          <h3 className="font-semibold text-[13px] text-[#1E2320]">도서 정보 직접 입력</h3>
+        <div className="bg-white p-6 rounded-2xl border border-[#EAE0CE] space-y-4">
+          <h3 className="font-semibold text-[13px] text-[#2A2520]">도서 정보 직접 입력</h3>
           <div>
-            <label className="block text-[11px] font-medium text-[#6E746D] mb-1">책 제목 *</label>
+            <label className="block text-[11px] font-medium text-[#6B6157] mb-1">책 제목 *</label>
             <input
               type="text"
               value={manualTitle}
               onChange={e => setManualTitle(e.target.value)}
               placeholder="예: 참을 수 없는 존재의 가벼움"
-              className="w-full p-2.5 bg-[#FAF9F6] border border-[#EAE6DF] rounded-lg text-[13px] focus:outline-none focus:border-[#4F6354] focus:bg-white"
+              className="w-full p-2.5 bg-[#FDF9F0] border border-[#EAE0CE] rounded-lg text-[13px] focus:outline-none focus:border-[#55715E] focus:bg-white"
             />
           </div>
           <div>
-            <label className="block text-[11px] font-medium text-[#6E746D] mb-1">저자</label>
+            <label className="block text-[11px] font-medium text-[#6B6157] mb-1">저자</label>
             <input
               type="text"
               value={manualAuthor}
               onChange={e => setManualAuthor(e.target.value)}
               placeholder="예: 밀란 쿤데라"
-              className="w-full p-2.5 bg-[#FAF9F6] border border-[#EAE6DF] rounded-lg text-[13px] focus:outline-none focus:border-[#4F6354] focus:bg-white"
+              className="w-full p-2.5 bg-[#FDF9F0] border border-[#EAE0CE] rounded-lg text-[13px] focus:outline-none focus:border-[#55715E] focus:bg-white"
             />
           </div>
           <div>
-            <label className="block text-[11px] font-medium text-[#6E746D] mb-1">총 페이지 수 (쪽수)</label>
+            <label className="block text-[11px] font-medium text-[#6B6157] mb-1">총 페이지 수 (쪽수)</label>
             <input
               type="number"
               value={manualPages}
               onChange={e => setManualPages(Number(e.target.value))}
-              className="w-full p-2.5 bg-[#FAF9F6] border border-[#EAE6DF] rounded-lg text-[13px] focus:outline-none focus:border-[#4F6354] focus:bg-white tabular-nums"
+              className="w-full p-2.5 bg-[#FDF9F0] border border-[#EAE0CE] rounded-lg text-[13px] focus:outline-none focus:border-[#55715E] focus:bg-white tabular-nums"
             />
           </div>
           <button
             onClick={handleManualAdd}
-            className="w-full py-3 bg-[#1E2320] text-white rounded-xl text-[12px] font-semibold hover:bg-[#333934] cursor-pointer transition-colors"
+            className="w-full py-3 bg-[#2A2520] text-white rounded-xl text-[12px] font-semibold hover:bg-[#3B352E] cursor-pointer transition-colors"
           >
             책 정보 작성으로 이동
           </button>
@@ -1926,49 +2381,49 @@ const BookSearchView = ({ onSelectForAdd }: any) => {
       ) : (
         <>
           <div className="relative">
-            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#A2A79F]" />
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#9C9284]" />
             <input
               type="text"
               value={query}
               onChange={e => setQuery(e.target.value)}
               placeholder="책 제목 또는 저자를 입력해보세요"
-              className="w-full bg-white border border-[#EAE6DF] focus:border-[#4F6354] rounded-xl py-3 pl-10 pr-4 text-[13px] focus:outline-none shadow-[0_1px_2px_rgba(30,35,32,0.03)] transition-colors"
+              className="w-full bg-white border border-[#EAE0CE] focus:border-[#55715E] rounded-xl py-3 pl-10 pr-4 text-[13px] focus:outline-none shadow-[0_1px_2px_rgba(30,35,32,0.03)] transition-colors"
             />
           </div>
 
           {isSearching ? (
             <div className="flex flex-col items-center justify-center py-16 gap-2">
-              <Loader2 className="animate-spin text-[#4F6354]" size={26} />
-              <p className="text-[11px] text-[#8D938C]">도서 정보를 찾고 있어요...</p>
+              <Loader2 className="animate-spin text-[#55715E]" size={26} />
+              <p className="text-[11px] text-[#857A6C]">도서 정보를 찾고 있어요...</p>
             </div>
           ) : (
             <div className="space-y-2">
               {query.trim() && results.length > 0 && (
                 <div className="flex items-center gap-1.5 px-1 py-0.5">
-                  <span className="text-[9px] font-medium tracking-[0.14em] px-1.5 py-0.5 rounded bg-[#F4F2EC] text-[#8D938C] border border-[#EAE6DF]">
+                  <span className="text-[9px] font-medium tracking-[0.14em] px-1.5 py-0.5 rounded bg-[#F5EFE2] text-[#857A6C] border border-[#EAE0CE]">
                     {searchSource === 'aladin' ? 'ALADIN' : 'GOOGLE BOOKS'}
                   </span>
-                  <span className="text-[10.5px] text-[#A2A79F]">{results.length}권 찾았어요</span>
+                  <span className="text-[10.5px] text-[#9C9284]">{results.length}권 찾았어요</span>
                 </div>
               )}
               {query.trim() && results.length === 0 && (
-                <p className="text-center text-[11px] text-[#A2A79F] py-10">
+                <p className="text-center text-[11px] text-[#9C9284] py-10">
                   {searchError || '검색 결과가 없어요. 직접 입력으로 등록해보세요.'}
                 </p>
               )}
               {results.map((book) => (
-                <div key={book.id} className="bg-white p-3.5 rounded-xl border border-[#EAE6DF] flex items-center justify-between gap-3 hover:border-[#C9D2C8] transition-colors">
+                <div key={book.id} className="bg-white p-3.5 rounded-xl border border-[#EAE0CE] flex items-center justify-between gap-3 hover:border-[#C9D2C8] transition-colors">
                   <div className="flex items-center gap-3 min-w-0">
                     {book.thumbnail ? (
-                      <img src={book.thumbnail} alt="cover" className="w-11 h-16 object-cover rounded shadow-sm border border-[#EAE6DF] flex-shrink-0" loading="lazy" />
+                      <img src={book.thumbnail} alt="cover" className="w-11 h-16 object-cover rounded shadow-sm border border-[#EAE0CE] flex-shrink-0" loading="lazy" />
                     ) : (
-                      <div className="w-11 h-16 bg-[#F7F6F2] rounded flex items-center justify-center text-[9px] text-[#A2A79F] flex-shrink-0 border border-[#EAE6DF]">
+                      <div className="w-11 h-16 bg-[#F7F2E6] rounded flex items-center justify-center text-[9px] text-[#9C9284] flex-shrink-0 border border-[#EAE0CE]">
                         표지 없음
                       </div>
                     )}
                     <div className="min-w-0">
-                      <h4 className="font-semibold text-[13px] truncate text-[#1E2320]">{book.title}</h4>
-                      <p className="text-[11px] text-[#8D938C] truncate mt-0.5">
+                      <h4 className="font-semibold text-[13px] truncate text-[#2A2520]">{book.title}</h4>
+                      <p className="text-[11px] text-[#857A6C] truncate mt-0.5">
                         {[book.authors, book.publisher, book.pubDate ? String(book.pubDate).replace('-', '. ') : ''].filter(Boolean).join(' · ')}
                       </p>
                     </div>
@@ -1976,7 +2431,7 @@ const BookSearchView = ({ onSelectForAdd }: any) => {
                   <button
                     onClick={() => handleSelect(book)}
                     disabled={!!selectingId}
-                    className="bg-[#F7F8F5] hover:bg-[#EEF1EC] text-[#4F6354] border border-[#DFE5DC] px-3.5 py-2 rounded-lg text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors disabled:opacity-50 flex items-center gap-1.5"
+                    className="bg-[#F3F6EE] hover:bg-[#EBF1E6] text-[#55715E] border border-[#D8E2D3] px-3.5 py-2 rounded-lg text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors disabled:opacity-50 flex items-center gap-1.5"
                   >
                     {selectingId === book.id ? <><Loader2 className="w-3 h-3 animate-spin" /> 확인</> : '선택'}
                   </button>
@@ -2075,7 +2530,7 @@ const WishlistView = ({ books, user, onSelect, setTab, onAdd }: any) => {
         action={
           <button
             onClick={onAdd}
-            className="text-[11px] bg-[#4F6354] text-white px-3.5 py-2 rounded-lg font-medium hover:bg-[#445747] transition-colors cursor-pointer whitespace-nowrap"
+            className="text-[11px] bg-[#55715E] text-white px-3.5 py-2 rounded-lg font-medium hover:bg-[#48624F] transition-colors cursor-pointer whitespace-nowrap"
           >
             + 읽을 책 추가
           </button>
@@ -2083,15 +2538,15 @@ const WishlistView = ({ books, user, onSelect, setTab, onAdd }: any) => {
       />
 
       {wishlist.length === 0 ? (
-        <div className="text-center py-16 px-6 bg-white border border-dashed border-[#E2DED6] rounded-2xl">
-          <Bookmark className="w-9 h-9 text-[#C9CEC6] mx-auto mb-3" />
-          <p className="font-semibold text-[#1E2320] text-[13px]">아직 담아둔 책이 없어요.</p>
-          <p className="text-[11px] text-[#8D938C] mt-1 mb-4 leading-relaxed">
+        <div className="text-center py-16 px-6 bg-white border border-dashed border-[#E4DAC8] rounded-2xl">
+          <Bookmark className="w-9 h-9 text-[#C6BCAA] mx-auto mb-3" />
+          <p className="font-semibold text-[#2A2520] text-[13px]">아직 담아둔 책이 없어요.</p>
+          <p className="text-[11px] text-[#857A6C] mt-1 mb-4 leading-relaxed">
             읽고 싶은 책을 담아두면, 그때그때 꺼내 읽기 시작할 수 있어요.
           </p>
           <button
             onClick={onAdd}
-            className="text-[11px] bg-[#F7F8F5] border border-[#DFE5DC] text-[#4F6354] px-4 py-2 rounded-xl font-medium cursor-pointer hover:bg-[#EEF1EC] transition-colors"
+            className="text-[11px] bg-[#F3F6EE] border border-[#D8E2D3] text-[#55715E] px-4 py-2 rounded-xl font-medium cursor-pointer hover:bg-[#EBF1E6] transition-colors"
           >
             + 읽을 책 담기
           </button>
@@ -2104,50 +2559,50 @@ const WishlistView = ({ books, user, onSelect, setTab, onAdd }: any) => {
             const hasPref = sources.length > 0 || formats.length > 0;
             const busy = busyId === book.id;
             return (
-              <div key={book.id} className="bg-white p-4 rounded-2xl border border-[#EAE6DF] shadow-[0_1px_2px_rgba(30,35,32,0.03)]">
+              <div key={book.id} className="bg-white p-4 rounded-2xl border border-[#EAE0CE] shadow-[0_1px_2px_rgba(30,35,32,0.03)]">
                 <div className="flex gap-4 cursor-pointer" onClick={() => onSelect(book)}>
                   {book.thumbnail ? (
-                    <img src={book.thumbnail} alt="cover" className="w-14 object-cover rounded-md shadow-sm border border-[#EAE6DF] flex-shrink-0" style={{ height: '84px' }} loading="lazy" />
+                    <img src={book.thumbnail} alt="cover" className="w-14 object-cover rounded-md shadow-sm border border-[#EAE0CE] flex-shrink-0" style={{ height: '84px' }} loading="lazy" />
                   ) : (
-                    <div className="w-14 bg-[#F7F6F2] rounded-md flex items-center justify-center text-[9px] text-[#A2A79F] flex-shrink-0 border border-[#EAE6DF]" style={{ height: '84px' }}>
+                    <div className="w-14 bg-[#F7F2E6] rounded-md flex items-center justify-center text-[9px] text-[#9C9284] flex-shrink-0 border border-[#EAE0CE]" style={{ height: '84px' }}>
                       표지 없음
                     </div>
                   )}
                   <div className="flex-1 min-w-0">
-                    <h3 className="font-semibold text-[14px] truncate text-[#1E2320]">{book.title}</h3>
-                    <p className="text-[11px] text-[#8D938C] truncate mt-0.5">{[book.authors, book.publisher].filter(Boolean).join(' · ')}</p>
+                    <h3 className="font-semibold text-[14px] truncate text-[#2A2520]">{book.title}</h3>
+                    <p className="text-[11px] text-[#857A6C] truncate mt-0.5">{[book.authors, book.publisher].filter(Boolean).join(' · ')}</p>
                     {hasPref ? (
                       <div className="flex flex-wrap items-center gap-1 mt-2">
                         {sources.map((source: string) => (
-                          <span key={`s-${source}`} className="inline-flex items-center gap-1 text-[10.5px] text-[#4F6354] bg-[#F4F6F3] border border-[#DFE5DC] rounded-full px-2.5 py-1">
+                          <span key={`s-${source}`} className="inline-flex items-center gap-1 text-[10.5px] text-[#55715E] bg-[#F1F5EC] border border-[#D8E2D3] rounded-full px-2.5 py-1">
                             <Bookmark className="w-3 h-3 flex-shrink-0" />
                             {source}
                           </span>
                         ))}
                         {formats.map((format: string) => (
-                          <span key={`f-${format}`} className="inline-flex items-center text-[10.5px] text-[#7B5E43] bg-[#FAF5EE] border border-[#EADFD0] rounded-full px-2.5 py-1">
+                          <span key={`f-${format}`} className="inline-flex items-center text-[10.5px] text-[#7B5E43] bg-[#FAF5EE] border border-[#E7D8C2] rounded-full px-2.5 py-1">
                             {format}
                           </span>
                         ))}
                       </div>
                     ) : (
-                      <span className="inline-flex items-center mt-2 text-[10.5px] text-[#A2A79F] bg-[#FAF9F6] border border-[#EFECE5] rounded-full px-2.5 py-1">
+                      <span className="inline-flex items-center mt-2 text-[10.5px] text-[#9C9284] bg-[#FDF9F0] border border-[#EFECE5] rounded-full px-2.5 py-1">
                         아직 읽는 방법을 정하지 않았어요
                       </span>
                     )}
                     {book.wishMemo && (
-                      <p className="mt-2 text-[11.5px] leading-[1.7] text-[#5A6059] bg-[#FBF9F4] border-l-2 border-[#E3DCCE] rounded-r-md pl-2.5 pr-2.5 py-2 whitespace-pre-line memo-clamp memo-clamp-3">
+                      <p className="mt-2 text-[11.5px] leading-[1.7] text-[#5D5449] bg-[#FCF6E9] border-l-2 border-[#E3DCCE] rounded-r-md pl-2.5 pr-2.5 py-2 whitespace-pre-line memo-clamp memo-clamp-3">
                         {book.wishMemo}
                       </p>
                     )}
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 mt-3.5 pt-3 border-t border-[#F3F1EA]">
+                <div className="flex items-center gap-2 mt-3.5 pt-3 border-t border-[#F3ECDF]">
                   <button
                     onClick={() => startReading(book)}
                     disabled={busy}
-                    className="flex-1 py-2 text-[11px] font-semibold text-white bg-[#4F6354] hover:bg-[#445747] rounded-lg transition-colors cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5"
+                    className="flex-1 py-2 text-[11px] font-semibold text-white bg-[#55715E] hover:bg-[#48624F] rounded-lg transition-colors cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5"
                   >
                     {busy ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
                     읽기 시작
@@ -2155,7 +2610,7 @@ const WishlistView = ({ books, user, onSelect, setTab, onAdd }: any) => {
                   <button
                     onClick={() => openEdit(book)}
                     disabled={busy}
-                    className="py-2 px-3 text-[11px] font-medium text-[#6E746D] hover:bg-[#FAF9F6] rounded-lg transition-colors cursor-pointer border border-[#EAE6DF] flex items-center gap-1.5 disabled:opacity-50"
+                    className="py-2 px-3 text-[11px] font-medium text-[#6B6157] hover:bg-[#FDF9F0] rounded-lg transition-colors cursor-pointer border border-[#EAE0CE] flex items-center gap-1.5 disabled:opacity-50"
                   >
                     <Pencil className="w-3 h-3" /> 수정
                   </button>
@@ -2176,17 +2631,17 @@ const WishlistView = ({ books, user, onSelect, setTab, onAdd }: any) => {
 
       {/* 어디서 · 어떻게 수정 모달 */}
       {editing && (
-        <div className="fixed inset-0 bg-[#1E2320]/35 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white max-w-sm w-full p-6 rounded-2xl border border-[#EAE6DF] shadow-2xl">
-            <h3 className="font-semibold text-[15px] mb-1 text-[#1E2320]">읽을 책 메모 고치기</h3>
-            <p className="text-[11px] text-[#8D938C] mb-4 truncate">“{editing.title}”</p>
+        <div className="fixed inset-0 bg-[#2A2520]/35 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white max-w-sm w-full p-6 rounded-2xl border border-[#EAE0CE] shadow-2xl">
+            <h3 className="font-semibold text-[15px] mb-1 text-[#2A2520]">읽을 책 메모 고치기</h3>
+            <p className="text-[11px] text-[#857A6C] mb-4 truncate">“{editing.title}”</p>
 
             <div className="mb-4">
               <div className="flex items-baseline justify-between mb-1.5">
-                <p className="text-[11px] font-medium text-[#6E746D]">
-                  왜 이 책을 읽고 싶었나요? <span className="text-[#A2A79F] font-normal">(선택)</span>
+                <p className="text-[11px] font-medium text-[#6B6157]">
+                  왜 이 책을 읽고 싶었나요? <span className="text-[#9C9284] font-normal">(선택)</span>
                 </p>
-                <span className="text-[9.5px] text-[#B5B9B2] tabular-nums">{editMemo.length}/{WISH_MEMO_MAX}</span>
+                <span className="text-[9.5px] text-[#B3A899] tabular-nums">{editMemo.length}/{WISH_MEMO_MAX}</span>
               </div>
               <textarea
                 value={editMemo}
@@ -2194,11 +2649,11 @@ const WishlistView = ({ books, user, onSelect, setTab, onAdd }: any) => {
                 placeholder="예: 서점에서 첫 문장을 읽고 끌렸어요."
                 maxLength={WISH_MEMO_MAX}
                 rows={3}
-                className="w-full p-3 bg-[#FAF9F6] border border-[#EAE6DF] rounded-lg text-[12.5px] leading-relaxed resize-none focus:outline-none focus:border-[#4F6354] focus:bg-white placeholder:text-[#B5B9B2]"
+                className="w-full p-3 bg-[#FDF9F0] border border-[#EAE0CE] rounded-lg text-[12.5px] leading-relaxed resize-none focus:outline-none focus:border-[#55715E] focus:bg-white placeholder:text-[#B3A899]"
               />
             </div>
 
-            <p className="text-[11px] font-medium text-[#6E746D] mb-1.5">어디서 읽을까요? <span className="text-[#A2A79F] font-normal">(여러 개 선택 가능)</span></p>
+            <p className="text-[11px] font-medium text-[#6B6157] mb-1.5">어디서 읽을까요? <span className="text-[#9C9284] font-normal">(여러 개 선택 가능)</span></p>
             <ChipGroup options={READ_SOURCE_OPTIONS} values={editSources} onToggle={toggleEditSource} ariaLabel="어디서 읽을지" />
             {editSources.includes(CUSTOM_SOURCE_LABEL) && (
               <input
@@ -2207,24 +2662,24 @@ const WishlistView = ({ books, user, onSelect, setTab, onAdd }: any) => {
                 onChange={e => setEditSourceCustom(e.target.value)}
                 placeholder="예: 회사 앞 작은 서점"
                 maxLength={30}
-                className="mt-2 w-full p-2.5 bg-[#FAF9F6] border border-[#EAE6DF] rounded-lg text-[12.5px] focus:outline-none focus:border-[#4F6354] focus:bg-white"
+                className="mt-2 w-full p-2.5 bg-[#FDF9F0] border border-[#EAE0CE] rounded-lg text-[12.5px] focus:outline-none focus:border-[#55715E] focus:bg-white"
               />
             )}
 
-            <p className="text-[11px] font-medium text-[#6E746D] mb-1.5 mt-4">어떻게 읽을까요? <span className="text-[#A2A79F] font-normal">(여러 개 선택 가능)</span></p>
+            <p className="text-[11px] font-medium text-[#6B6157] mb-1.5 mt-4">어떻게 읽을까요? <span className="text-[#9C9284] font-normal">(여러 개 선택 가능)</span></p>
             <ChipGroup options={READ_FORMAT_OPTIONS} values={editFormats} onToggle={toggleEditFormat} ariaLabel="어떻게 읽을지" />
 
             <div className="flex gap-2 mt-5">
               <button
                 onClick={() => setEditing(null)}
-                className="flex-1 py-2.5 bg-white border border-[#EAE6DF] rounded-xl text-[11px] font-medium text-[#6E746D] cursor-pointer hover:bg-[#FAF9F6]"
+                className="flex-1 py-2.5 bg-white border border-[#EAE0CE] rounded-xl text-[11px] font-medium text-[#6B6157] cursor-pointer hover:bg-[#FDF9F0]"
               >
                 취소
               </button>
               <button
                 onClick={saveEdit}
                 disabled={busyId === editing.id}
-                className="flex-1 py-2.5 bg-[#1E2320] text-white rounded-xl text-[11px] font-semibold hover:bg-[#333934] cursor-pointer disabled:opacity-60 flex items-center justify-center gap-1.5"
+                className="flex-1 py-2.5 bg-[#2A2520] text-white rounded-xl text-[11px] font-semibold hover:bg-[#3B352E] cursor-pointer disabled:opacity-60 flex items-center justify-center gap-1.5"
               >
                 {busyId === editing.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Save className="w-3 h-3" />}
                 저장
@@ -2237,85 +2692,218 @@ const WishlistView = ({ books, user, onSelect, setTab, onAdd }: any) => {
   );
 };
 
-// 책등 꾸미기 — 미리보기 · 책등 표시 제목 · 배경색(팔레트 칩 + 컬러 피커)
+// 책등 꾸미기 — 미리보기 · 책등 표시 제목 · 배경색(팔레트 · 표지 색 · 유사 톤 추천 · 컬러 피커)
 // 등록 폼 · 도서 상세 · 완독 모달이 같은 모양을 함께 쓴다.
 const SpineStyleEditor = ({
   title, fallbackTitle, onTitleChange, color, onColorChange,
-  textColor = '#FFFFFF', onTextColorChange
+  textColor = '', onTextColorChange,
+  coverUrl = '', spineImage = '', onSpineImageChange
 }: any) => {
-  const current = String(color || '#5D7264');
-  return (
-    <div className="space-y-3">
-      <div className="flex flex-col items-center justify-center p-5 bg-[#FAF9F6] rounded-xl border border-[#F0EDE6] gap-3">
-        <span className="text-[10px] tracking-[0.12em] text-[#A2A79F]">서재에 꽂힐 책등 미리보기</span>
-        <div
-          className="book-spine w-full max-w-xs h-10 flex items-center justify-center px-4"
-          style={{ backgroundColor: current }}
-        >
-          <span className="font-semibold text-[13px] truncate" style={{ color: textColor }}>
-            {title || fallbackTitle || '책등 제목'}
-          </span>
-        </div>
-      </div>
+  const current = String(color || '#55715E');
+  const previewTextColor = textColor || spineTextColor(current);
+  const [coverColors, setCoverColors] = useState<string[]>([]);
+  const [isImageBusy, setIsImageBusy] = useState(false);
+  const [imageNotice, setImageNotice] = useState('');
+  const spineFileRef = useRef<any>(null);
+  const harmony = buildHarmonyPalette(current);
 
-      <div>
-        <label className="block text-[11px] font-medium text-[#6E746D] mb-1">책등 표시 제목 (길면 줄여주세요)</label>
-        <input
-          type="text"
-          value={title}
-          maxLength={40}
-          onChange={e => onTitleChange(e.target.value)}
-          className="w-full p-2.5 bg-[#FAF9F6] border border-[#EAE6DF] rounded-lg text-[13px] focus:outline-none focus:border-[#4F6354] focus:bg-white"
-        />
-      </div>
+  // 표지에서 뽑은 색 — 캔버스를 못 읽으면(CORS) 조용히 기본 팔레트만 보여준다
+  useEffect(() => {
+    let alive = true;
+    if (!coverUrl) {
+      setCoverColors([]);
+      return;
+    }
+    extractCoverPalette(coverUrl).then(colors => {
+      if (alive) setCoverColors(colors);
+    });
+    return () => { alive = false; };
+  }, [coverUrl]);
 
-      <div>
-        <label className="block text-[11px] font-medium text-[#6E746D] mb-1.5">책등 배경색</label>
-        <div className="flex flex-wrap gap-1.5 mb-2.5">
-          {SPINE_COLORS.map((c: string) => {
+  const pickColor = (next: string) => {
+    onColorChange(next);
+    // 색을 새로 고르면 글자색도 그 색에 맞는 대비로 자동 조정
+    if (!onTextColorChange) return;
+    if (!textColor || textColor === '#FFFFFF' || textColor === '#FFFDF6' || textColor === '#2A2520') {
+      onTextColorChange(spineTextColor(next));
+    }
+  };
+
+  const handleSpineImageFile = async (e: any) => {
+    const file = e.target.files?.[0];
+    if (!file || !onSpineImageChange) return;
+    if (!String(file.type).startsWith('image/')) {
+      setImageNotice('사진 파일만 올릴 수 있어요.');
+      return;
+    }
+    setIsImageBusy(true);
+    setImageNotice('');
+    try {
+      // Firestore 문서 크기 제한(1MB)에 걸리지 않도록 긴 쪽 1000px·JPEG로 줄여 저장
+      let dataUrl = await fileToCompressedDataUrl(file, 1000, 1000, 0.72);
+      if (dataUrlKilobytes(dataUrl) > 320) {
+        dataUrl = await fileToCompressedDataUrl(file, 900, 900, 0.55);
+      }
+      const sizeKb = dataUrlKilobytes(dataUrl);
+      onSpineImageChange(dataUrl);
+      setImageNotice(sizeKb > 320
+        ? `사진을 저장했어요. (약 ${sizeKb}KB · 조금 큼)`
+        : `책등 사진을 저장했어요. (약 ${sizeKb}KB)`);
+    } catch {
+      setImageNotice('사진을 읽지 못했어요. 다른 사진으로 다시 시도해 주세요.');
+    }
+    setIsImageBusy(false);
+    if (spineFileRef.current) spineFileRef.current.value = '';
+  };
+
+  const PaletteRow = ({ colors, label, hint }: any) => {
+    if (!colors || colors.length === 0) return null;
+    return (
+      <div className="mb-2.5">
+        <p className="text-[9.5px] text-[#857A6C] mb-1">
+          {label}
+          {hint ? <span className="text-[#A79C8C]"> {hint}</span> : null}
+        </p>
+        <div className="flex flex-wrap gap-1.5">
+          {colors.map((c: string) => {
             const isActive = current.toLowerCase() === c.toLowerCase();
             return (
               <button
-                key={c}
+                key={`${label}-${c}`}
                 type="button"
                 aria-label={`책등 색 ${c}`}
                 aria-pressed={isActive}
-                onClick={() => onColorChange(c)}
+                onClick={() => pickColor(c)}
                 className={`w-7 h-7 rounded-full cursor-pointer transition-all ${isActive
-                  ? 'ring-2 ring-[#1E2320]/45 ring-offset-2 ring-offset-[#FAF9F6] scale-105'
+                  ? 'ring-2 ring-[#2A2520]/45 ring-offset-2 ring-offset-[#FDF9F0] scale-105'
                   : 'ring-1 ring-inset ring-black/10 hover:scale-110'}`}
                 style={{ backgroundColor: c }}
               />
             );
           })}
         </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-col items-center justify-center p-5 bg-[#FDF9F0] rounded-xl border border-[#F1E9DB] gap-3">
+        <span className="text-[10px] tracking-[0.12em] text-[#9C9284]">서재에 꽂힐 책등 미리보기</span>
+        <div
+          className="book-spine w-full max-w-xs h-10 flex items-center justify-center px-4 overflow-hidden"
+          style={{ backgroundColor: current }}
+        >
+          {spineImage ? (
+            <>
+              <img src={spineImage} alt="책등 실사 미리보기" className="absolute inset-0 w-full h-full object-cover" />
+              <span className="relative z-10 text-[10px] text-[#FFFDF6] spine-photo-text tracking-[0.08em]">실사 책등</span>
+            </>
+          ) : (
+            <span className="font-semibold text-[13px] truncate" style={{ color: previewTextColor }}>
+              {title || fallbackTitle || '책등 제목'}
+            </span>
+          )}
+        </div>
+        <span className="text-[9.5px] text-[#A79C8C] tabular-nums tracking-[0.06em]">{current.toUpperCase()}</span>
+      </div>
+
+      <div>
+        <label className="block text-[11px] font-medium text-[#6B6157] mb-1">책등 표시 제목 (길면 줄여주세요)</label>
+        <input
+          type="text"
+          value={title}
+          maxLength={40}
+          onChange={e => onTitleChange(e.target.value)}
+          className="w-full p-2.5 bg-[#FDF9F0] border border-[#EAE0CE] rounded-lg text-[13px] focus:outline-none focus:border-[#55715E] focus:bg-white"
+        />
+      </div>
+
+      <div>
+        <label className="block text-[11px] font-medium text-[#6B6157] mb-1.5">책등 배경색</label>
+        <PaletteRow colors={SPINE_COLORS} label="기본 팔레트" />
+        <PaletteRow colors={coverColors} label="표지에서 뽑은 색" hint="(표지 이미지를 읽은 색이에요)" />
+        <PaletteRow colors={harmony} label="지금 색에서 나온 추천" hint="(명도·채도·유사 색조)" />
+
         <div className={`grid gap-3 ${onTextColorChange ? 'grid-cols-2' : 'grid-cols-1'}`}>
           <div>
-            <label className="block text-[10px] text-[#8D938C] mb-1">직접 고르기</label>
+            <label className="block text-[10px] text-[#857A6C] mb-1">직접 고르기</label>
             <input
               type="color"
               value={current}
               aria-label="책등 배경색 직접 고르기"
-              onChange={e => onColorChange(e.target.value)}
-              className="w-full h-10 bg-white border border-[#EAE6DF] rounded-lg p-1 cursor-pointer"
+              onChange={e => pickColor(e.target.value)}
+              className="w-full h-10 bg-white border border-[#EAE0CE] rounded-lg p-1 cursor-pointer"
             />
-            <span className="block text-[9.5px] text-[#A2A79F] mt-1 tabular-nums tracking-[0.06em]">{current.toUpperCase()}</span>
+            <span className="block text-[9.5px] text-[#9C9284] mt-1 tabular-nums tracking-[0.06em]">{current.toUpperCase()}</span>
           </div>
           {onTextColorChange && (
             <div>
-              <label className="block text-[10px] text-[#8D938C] mb-1">글자색</label>
+              <label className="block text-[10px] text-[#857A6C] mb-1">글자색</label>
               <input
                 type="color"
-                value={textColor}
+                value={textColor || spineTextColor(current)}
                 aria-label="책등 글자색"
                 onChange={e => onTextColorChange(e.target.value)}
-                className="w-full h-10 bg-white border border-[#EAE6DF] rounded-lg p-1 cursor-pointer"
+                className="w-full h-10 bg-white border border-[#EAE0CE] rounded-lg p-1 cursor-pointer"
               />
-              <span className="block text-[9.5px] text-[#A2A79F] mt-1 tabular-nums tracking-[0.06em]">{String(textColor).toUpperCase()}</span>
+              <span className="block text-[9.5px] text-[#9C9284] mt-1 tabular-nums tracking-[0.06em]">{(textColor || spineTextColor(current)).toUpperCase()}</span>
             </div>
           )}
         </div>
+        <p className="text-[9.5px] leading-relaxed text-[#A79C8C] mt-1.5">
+          밝은 책등에는 어두운 글씨가 자동으로 붙어 잘 보여요.
+        </p>
       </div>
+
+      {onSpineImageChange && (
+        <div className="pt-3 border-t border-[#F3ECDF]">
+          <label className="block text-[11px] font-medium text-[#6B6157] mb-1.5">
+            책등 실사 사진 <span className="text-[#9C9284] font-normal">(선택)</span>
+          </label>
+          {spineImage ? (
+            <div className="flex items-center gap-2.5">
+              <img
+                src={spineImage}
+                alt="책등 실사 사진"
+                className="h-12 w-24 object-cover rounded-md border border-[#EAE0CE] bg-white flex-shrink-0"
+              />
+              <div className="min-w-0 flex-1">
+                <p className="text-[10px] text-[#6B6157]">책등 사진이 등록되어 있어요.</p>
+                <p className="text-[9.5px] text-[#A79C8C] tabular-nums mt-0.5">약 {dataUrlKilobytes(spineImage)}KB</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => { onSpineImageChange(''); setImageNotice(''); }}
+                className="flex-shrink-0 text-[10px] text-[#9A5B5B] bg-[#FBF5EF] border border-[#F0E2E0] rounded-lg px-2.5 py-1.5 cursor-pointer hover:bg-[#F7EDEC] transition-colors"
+              >
+                삭제
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => spineFileRef.current?.click()}
+              disabled={isImageBusy}
+              className="w-full py-2.5 rounded-xl border border-dashed border-[#DED4C3] bg-[#FCF6E9] text-[11px] text-[#7B5E43] font-medium cursor-pointer hover:bg-[#FCF5E4] transition-colors disabled:opacity-60 flex items-center justify-center gap-1.5"
+            >
+              {isImageBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Camera className="w-3.5 h-3.5" />}
+              책등 사진 올리기
+            </button>
+          )}
+          <input
+            type="file"
+            accept="image/*"
+            ref={spineFileRef}
+            className="hidden"
+            onChange={handleSpineImageFile}
+          />
+          <p className="text-[9.5px] leading-relaxed text-[#A79C8C] mt-1.5">
+            상단의 ‘책등’ 버튼을 실사로 두면 사진이 있는 책만 실사 책등으로 보여요. 사진은 자동으로 줄여 저장합니다.
+          </p>
+          {imageNotice && <p className="text-[9.5px] text-[#7B5E43] mt-1">{imageNotice}</p>}
+        </div>
+      )}
     </div>
   );
 };
@@ -2332,6 +2920,7 @@ const BookAddFormView = ({ user, initialBook, defaultStatus = 'reading', onSaved
     pageCount: initialBook?.pageCount || 280,
     spineColor: getRandomColor(),
     textColor: '#FFFFFF',
+    spineImage: '',
     startDate: todayLocalKey(),
     endDate: todayLocalKey(),
     thumbnail: initialBook?.thumbnail || null
@@ -2418,10 +3007,10 @@ const BookAddFormView = ({ user, initialBook, defaultStatus = 'reading', onSaved
         desc="어디에 꽂을지 정하고, 읽은 기간과 책등 색상을 함께 적어 두세요."
       />
 
-      <div className="bg-white p-6 rounded-2xl border border-[#EAE6DF] space-y-5">
+      <div className="bg-white p-6 rounded-2xl border border-[#EAE0CE] space-y-5">
         {/* 상태 선택 */}
         <div>
-          <label className="block text-[11px] font-medium text-[#6E746D] mb-1.5">어디에 담을까요?</label>
+          <label className="block text-[11px] font-medium text-[#6B6157] mb-1.5">어디에 담을까요?</label>
           <div className="grid grid-cols-3 gap-1.5">
             {([
               { key: 'finished', label: '다 읽은 책' },
@@ -2433,8 +3022,8 @@ const BookAddFormView = ({ user, initialBook, defaultStatus = 'reading', onSaved
                 type="button"
                 onClick={() => setStatus(opt.key)}
                 className={`py-2.5 rounded-xl text-[11px] transition-colors cursor-pointer border ${status === opt.key
-                  ? 'bg-[#EEF1EC] border-[#DFE5DC] text-[#3C4E41] font-semibold shadow-[inset_0_0_0_1px_rgba(79,99,84,0.12)]'
-                  : 'bg-[#FCFBF8] border-[#EAE6DF] text-[#8D938C] font-medium hover:bg-[#F7F6F2]'}`}
+                  ? 'bg-[#EBF1E6] border-[#D8E2D3] text-[#3E5546] font-semibold shadow-[inset_0_0_0_1px_rgba(79,99,84,0.12)]'
+                  : 'bg-[#FFFCF4] border-[#EAE0CE] text-[#857A6C] font-medium hover:bg-[#F7F2E6]'}`}
               >
                 {opt.label}
               </button>
@@ -2443,17 +3032,17 @@ const BookAddFormView = ({ user, initialBook, defaultStatus = 'reading', onSaved
         </div>
 
         {status === 'wishlist' ? (
-          <div className="flex items-center gap-3.5 p-4 bg-[#FAF9F6] rounded-xl border border-[#F0EDE6]">
+          <div className="flex items-center gap-3.5 p-4 bg-[#FDF9F0] rounded-xl border border-[#F1E9DB]">
             {bookData.thumbnail ? (
-              <img src={bookData.thumbnail} alt="cover" className="w-14 object-cover rounded shadow-sm border border-[#EAE6DF] flex-shrink-0" style={{ height: '84px' }} />
+              <img src={bookData.thumbnail} alt="cover" className="w-14 object-cover rounded shadow-sm border border-[#EAE0CE] flex-shrink-0" style={{ height: '84px' }} />
             ) : (
-              <div className="w-14 bg-white rounded flex items-center justify-center text-[9px] text-[#A2A79F] flex-shrink-0 border border-[#EAE6DF]" style={{ height: '84px' }}>
+              <div className="w-14 bg-white rounded flex items-center justify-center text-[9px] text-[#9C9284] flex-shrink-0 border border-[#EAE0CE]" style={{ height: '84px' }}>
                 표지 없음
               </div>
             )}
             <div className="min-w-0">
-              <p className="text-[12.5px] font-semibold text-[#1E2320] line-clamp-2 leading-snug">{bookData.title}</p>
-              <p className="text-[10.5px] text-[#8D938C] truncate mt-1">{[bookData.authors, bookData.publisher].filter(Boolean).join(' · ')}</p>
+              <p className="text-[12.5px] font-semibold text-[#2A2520] line-clamp-2 leading-snug">{bookData.title}</p>
+              <p className="text-[10.5px] text-[#857A6C] truncate mt-1">{[bookData.authors, bookData.publisher].filter(Boolean).join(' · ')}</p>
             </div>
           </div>
         ) : (
@@ -2467,25 +3056,28 @@ const BookAddFormView = ({ user, initialBook, defaultStatus = 'reading', onSaved
               onColorChange={(v: string) => setBookData((prev: any) => ({ ...prev, spineColor: v }))}
               textColor={bookData.textColor}
               onTextColorChange={(v: string) => setBookData((prev: any) => ({ ...prev, textColor: v }))}
+              coverUrl={bookData.thumbnail || ''}
+              spineImage={bookData.spineImage}
+              onSpineImageChange={(v: string) => setBookData((prev: any) => ({ ...prev, spineImage: v }))}
             />
           </>
         )}
 
         <div>
           <div className="flex items-center justify-between mb-1">
-            <label className="text-[11px] font-medium text-[#6E746D]">총 페이지 수 (쪽수)</label>
+            <label className="text-[11px] font-medium text-[#6B6157]">총 페이지 수 (쪽수)</label>
             <div className="flex gap-1">
               <button
                 type="button"
                 onClick={() => setBookData(p => ({ ...p, pageCount: Math.max(10, p.pageCount - 10) }))}
-                className="text-[10px] bg-[#F7F6F2] text-[#6E746D] px-2 py-1 rounded-md border border-[#EAE6DF] cursor-pointer hover:bg-[#F0EDE6]"
+                className="text-[10px] bg-[#F7F2E6] text-[#6B6157] px-2 py-1 rounded-md border border-[#EAE0CE] cursor-pointer hover:bg-[#F1E9DB]"
               >
                 -10
               </button>
               <button
                 type="button"
                 onClick={() => setBookData(p => ({ ...p, pageCount: p.pageCount + 10 }))}
-                className="text-[10px] bg-[#F7F6F2] text-[#6E746D] px-2 py-1 rounded-md border border-[#EAE6DF] cursor-pointer hover:bg-[#F0EDE6]"
+                className="text-[10px] bg-[#F7F2E6] text-[#6B6157] px-2 py-1 rounded-md border border-[#EAE0CE] cursor-pointer hover:bg-[#F1E9DB]"
               >
                 +10
               </button>
@@ -2495,29 +3087,29 @@ const BookAddFormView = ({ user, initialBook, defaultStatus = 'reading', onSaved
             type="number"
             value={bookData.pageCount}
             onChange={e => setBookData({ ...bookData, pageCount: Number(e.target.value) })}
-            className="w-full p-2.5 bg-[#FAF9F6] border border-[#EAE6DF] rounded-lg text-[13px] font-semibold tabular-nums focus:outline-none focus:border-[#4F6354] focus:bg-white"
+            className="w-full p-2.5 bg-[#FDF9F0] border border-[#EAE0CE] rounded-lg text-[13px] font-semibold tabular-nums focus:outline-none focus:border-[#55715E] focus:bg-white"
           />
         </div>
 
         {/* 읽은 기간 — 한 화면에서 바로 적는다 */}
         {status !== 'wishlist' && (
-          <div className="pt-4 border-t border-[#F3F1EA]">
-            <p className="text-[11px] font-medium text-[#6E746D] mb-2">
-              읽은 기간 <span className="text-[#A2A79F] font-normal">(나중에 고쳐도 돼요)</span>
+          <div className="pt-4 border-t border-[#F3ECDF]">
+            <p className="text-[11px] font-medium text-[#6B6157] mb-2">
+              읽은 기간 <span className="text-[#9C9284] font-normal">(나중에 고쳐도 돼요)</span>
             </p>
             <div className={`grid gap-3 ${status === 'finished' ? 'grid-cols-2' : 'grid-cols-1'}`}>
               <div>
-                <label className="block text-[10.5px] text-[#8D938C] mb-1">읽기 시작한 날</label>
+                <label className="block text-[10.5px] text-[#857A6C] mb-1">읽기 시작한 날</label>
                 <input
                   type="date"
                   value={bookData.startDate}
                   onChange={e => setBookData({ ...bookData, startDate: e.target.value })}
-                  className="w-full p-2.5 bg-[#FAF9F6] border border-[#EAE6DF] rounded-lg text-[12px] focus:outline-none focus:border-[#4F6354] focus:bg-white"
+                  className="w-full p-2.5 bg-[#FDF9F0] border border-[#EAE0CE] rounded-lg text-[12px] focus:outline-none focus:border-[#55715E] focus:bg-white"
                 />
               </div>
               {status === 'finished' && (
                 <div>
-                  <label className="block text-[10.5px] text-[#8D938C] mb-1">다 읽은 날</label>
+                  <label className="block text-[10.5px] text-[#857A6C] mb-1">다 읽은 날</label>
                   <input
                     type="date"
                     value={bookData.endDate}
@@ -2530,35 +3122,35 @@ const BookAddFormView = ({ user, initialBook, defaultStatus = 'reading', onSaved
                         startDate: (!prev.startDate || (value && prev.startDate > value)) ? value : prev.startDate
                       }));
                     }}
-                    className="w-full p-2.5 bg-[#FAF9F6] border border-[#EAE6DF] rounded-lg text-[12px] focus:outline-none focus:border-[#4F6354] focus:bg-white"
+                    className="w-full p-2.5 bg-[#FDF9F0] border border-[#EAE0CE] rounded-lg text-[12px] focus:outline-none focus:border-[#55715E] focus:bg-white"
                   />
                 </div>
               )}
             </div>
-            <p className="text-[10px] text-[#A2A79F] mt-2 leading-relaxed">
+            <p className="text-[10px] text-[#9C9284] mt-2 leading-relaxed">
               다 읽은 날을 기준으로 독서통계의 ‘이번 달 읽은 책’이 정해지고, 영수증 날짜에도 이 날이 찍혀요.
             </p>
           </div>
         )}
 
         {/* 읽기 방식(소스) — 모든 상태에서 선택 사항 */}
-        <div className="pt-4 border-t border-[#F3F1EA]">
-          <p className="text-[11px] font-medium text-[#6E746D] mb-1.5">
-            어떻게 읽었나요? <span className="text-[#A2A79F] font-normal">(선택 · 영수증 SOURCE에 표시)</span>
+        <div className="pt-4 border-t border-[#F3ECDF]">
+          <p className="text-[11px] font-medium text-[#6B6157] mb-1.5">
+            어떻게 읽었나요? <span className="text-[#9C9284] font-normal">(선택 · 영수증 SOURCE에 표시)</span>
           </p>
           <ChipGroup options={READ_FORMAT_OPTIONS} values={readFormats} onToggle={toggleReadFormat} ariaLabel="읽기 방식" />
         </div>
 
         {/* 읽을 책 전용 필드 */}
         {status === 'wishlist' && (
-          <div className="pt-4 border-t border-[#F3F1EA] space-y-4">
+          <div className="pt-4 border-t border-[#F3ECDF] space-y-4">
             {/* 왜 담아두었는지 — 나중에 펼칠 때 마음이 이어지도록 */}
             <div>
               <div className="flex items-baseline justify-between mb-1.5">
-                <p className="text-[11px] font-medium text-[#6E746D]">
-                  왜 이 책을 읽고 싶었나요? <span className="text-[#A2A79F] font-normal">(선택)</span>
+                <p className="text-[11px] font-medium text-[#6B6157]">
+                  왜 이 책을 읽고 싶었나요? <span className="text-[#9C9284] font-normal">(선택)</span>
                 </p>
-                <span className="text-[9.5px] text-[#B5B9B2] tabular-nums">{wishMemo.length}/{WISH_MEMO_MAX}</span>
+                <span className="text-[9.5px] text-[#B3A899] tabular-nums">{wishMemo.length}/{WISH_MEMO_MAX}</span>
               </div>
               <textarea
                 value={wishMemo}
@@ -2566,11 +3158,11 @@ const BookAddFormView = ({ user, initialBook, defaultStatus = 'reading', onSaved
                 placeholder="예: 서점에서 첫 문장을 읽고 끌렸어요. 친구가 두 번이나 추천해 줬어요."
                 maxLength={WISH_MEMO_MAX}
                 rows={3}
-                className="w-full p-3 bg-[#FAF9F6] border border-[#EAE6DF] rounded-lg text-[12.5px] leading-relaxed resize-none focus:outline-none focus:border-[#4F6354] focus:bg-white placeholder:text-[#B5B9B2]"
+                className="w-full p-3 bg-[#FDF9F0] border border-[#EAE0CE] rounded-lg text-[12.5px] leading-relaxed resize-none focus:outline-none focus:border-[#55715E] focus:bg-white placeholder:text-[#B3A899]"
               />
             </div>
             <div>
-              <p className="text-[11px] font-medium text-[#6E746D] mb-1.5">어디서 읽을까요? <span className="text-[#A2A79F] font-normal">(여러 개 선택 가능)</span></p>
+              <p className="text-[11px] font-medium text-[#6B6157] mb-1.5">어디서 읽을까요? <span className="text-[#9C9284] font-normal">(여러 개 선택 가능)</span></p>
               <ChipGroup options={READ_SOURCE_OPTIONS} values={readSources} onToggle={toggleReadSource} ariaLabel="어디서 읽을지" />
               {readSources.includes(CUSTOM_SOURCE_LABEL) && (
                 <input
@@ -2579,22 +3171,22 @@ const BookAddFormView = ({ user, initialBook, defaultStatus = 'reading', onSaved
                   onChange={e => setCustomSource(e.target.value)}
                   placeholder="예: 회사 앞 작은 서점"
                   maxLength={30}
-                  className="mt-2 w-full p-2.5 bg-[#FAF9F6] border border-[#EAE6DF] rounded-lg text-[12.5px] focus:outline-none focus:border-[#4F6354] focus:bg-white"
+                  className="mt-2 w-full p-2.5 bg-[#FDF9F0] border border-[#EAE0CE] rounded-lg text-[12.5px] focus:outline-none focus:border-[#55715E] focus:bg-white"
                 />
               )}
             </div>
           </div>
         )}
 
-        <div className="pt-4 border-t border-[#F3F1EA] space-y-2">
+        <div className="pt-4 border-t border-[#F3ECDF] space-y-2">
           <button
             onClick={handleSave}
             disabled={isSaving}
             className={`w-full py-3.5 rounded-xl font-semibold text-[12px] cursor-pointer flex items-center justify-center gap-2 transition-colors ${status === 'finished'
-              ? 'bg-[#4F6354] hover:bg-[#445747] text-white shadow-[0_4px_12px_-6px_rgba(79,99,84,0.6)]'
+              ? 'bg-[#55715E] hover:bg-[#48624F] text-white shadow-[0_4px_12px_-6px_rgba(79,99,84,0.6)]'
               : status === 'wishlist'
                 ? 'bg-[#7B5E43] hover:bg-[#6B5139] text-white shadow-[0_4px_12px_-6px_rgba(123,94,67,0.55)]'
-                : 'bg-[#1E2320] hover:bg-[#333934] text-white'}`}
+                : 'bg-[#2A2520] hover:bg-[#3B352E] text-white'}`}
           >
             {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : status === 'wishlist' ? <Bookmark className="w-4 h-4" /> : <CheckCircle2 className="w-4 h-4" />}
             {saveLabel}
@@ -2676,7 +3268,7 @@ const buildReceiptCanvas = ({ book, rating, review, noteText = '', dateLabel, fo
     ctx.font = `${weight} ${size}px ${RECEIPT_FONT}`;
   };
   const dashed = (y: number) => {
-    ctx.strokeStyle = '#E6E2DA';
+    ctx.strokeStyle = '#E4DACB';
     ctx.lineWidth = 1.2;
     ctx.setLineDash([5, 5]);
     ctx.beginPath();
@@ -2707,14 +3299,14 @@ const buildReceiptCanvas = ({ book, rating, review, noteText = '', dateLabel, fo
 
   let y = 48;
   ctx.textAlign = 'center';
-  ctx.fillStyle = '#1E2320';
+  ctx.fillStyle = '#2A2520';
   setFont(13, '600');
   (ctx as any).letterSpacing = '4px';
   ctx.fillText('READING RECEIPT', W / 2, y);
   (ctx as any).letterSpacing = '0px';
   y += 22;
   setFont(12);
-  ctx.fillStyle = '#A2A79F';
+  ctx.fillStyle = '#9C9284';
   ctx.fillText(dateLabel, W / 2, y);
   y += 14;
   dashed(y);
@@ -2735,28 +3327,28 @@ const buildReceiptCanvas = ({ book, rating, review, noteText = '', dateLabel, fo
     ctx.clip();
     ctx.drawImage(cover, coverX, y, coverW, coverH);
     ctx.restore();
-    ctx.strokeStyle = '#EAE6DF';
+    ctx.strokeStyle = '#EAE0CE';
     ctx.lineWidth = 1;
     ctx.strokeRect(coverX + 0.5, y + 0.5, coverW - 1, coverH - 1);
   } else {
-    ctx.fillStyle = '#F7F3EA';
+    ctx.fillStyle = '#F8F2E4';
     ctx.fillRect(coverX, y, coverW, coverH);
-    ctx.strokeStyle = '#EADFD0';
+    ctx.strokeStyle = '#E7D8C2';
     ctx.setLineDash([4, 4]);
     ctx.strokeRect(coverX + 0.5, y + 0.5, coverW - 1, coverH - 1);
     ctx.setLineDash([]);
-    ctx.fillStyle = '#B0A48F';
+    ctx.fillStyle = '#A8977E';
     setFont(12);
     ctx.fillText('표지 없음', W / 2, y + coverH / 2 + 4);
   }
   y += coverH + 34;
 
   // 제목 · 저자 · 쪽수
-  ctx.fillStyle = '#1E2320';
+  ctx.fillStyle = '#2A2520';
   setFont(23, '600');
   titleLines.forEach(line => { ctx.fillText(line, W / 2, y); y += 31; });
   y += 6;
-  ctx.fillStyle = '#8D938C';
+  ctx.fillStyle = '#857A6C';
   setFont(13.5);
   authorLines.forEach(line => { ctx.fillText(line, W / 2, y); y += 19; });
   y += 12;
@@ -2770,16 +3362,16 @@ const buildReceiptCanvas = ({ book, rating, review, noteText = '', dateLabel, fo
   const safeRating = normalizeRating(rating);
   ctx.textAlign = 'left';
   setFont(11, '500');
-  ctx.fillStyle = '#8D938C';
+  ctx.fillStyle = '#857A6C';
   ctx.fillText('SOURCE', PAD, y);
   ctx.textAlign = 'right';
   setFont(13.5, '500');
-  ctx.fillStyle = '#3A403A';
+  ctx.fillStyle = '#423B33';
   sourceLines.forEach((line, i) => ctx.fillText(line, W - PAD, y + i * 18));
   y += 26;
   ctx.textAlign = 'left';
   setFont(11, '500');
-  ctx.fillStyle = '#8D938C';
+  ctx.fillStyle = '#857A6C';
   ctx.fillText('RATING', PAD, y);
   if (safeRating > 0) {
     const labelW = ctx.measureText('RATING').width;
@@ -2796,7 +3388,7 @@ const buildReceiptCanvas = ({ book, rating, review, noteText = '', dateLabel, fo
   ctx.textAlign = 'left';
   for (let star = 1; star <= 5; star++) {
     const fill = Math.max(0, Math.min(1, safeRating - (star - 1)));
-    ctx.fillStyle = '#DCD8CF';
+    ctx.fillStyle = '#DED4C3';
     ctx.fillText('★', starX, y + 1);
     if (fill > 0) {
       ctx.save();
@@ -2817,13 +3409,13 @@ const buildReceiptCanvas = ({ book, rating, review, noteText = '', dateLabel, fo
     y += 26;
     ctx.textAlign = 'left';
     setFont(10, '500');
-    ctx.fillStyle = '#A2A79F';
+    ctx.fillStyle = '#9C9284';
     ctx.fillText('ONE-LINE REVIEW', PAD, y);
     y += 12;
     const boxHeight = reviewLines.length * 22 + 22;
     ctx.fillStyle = '#F8F6F0';
     ctx.fillRect(PAD, y, innerW, boxHeight);
-    ctx.fillStyle = '#3A403A';
+    ctx.fillStyle = '#423B33';
     setFont(14);
     ctx.textAlign = 'center';
     reviewLines.forEach((line, i) => ctx.fillText(line, W / 2, y + 25 + i * 22));
@@ -2836,13 +3428,13 @@ const buildReceiptCanvas = ({ book, rating, review, noteText = '', dateLabel, fo
     y += 26;
     ctx.textAlign = 'left';
     setFont(10, '500');
-    ctx.fillStyle = '#A2A79F';
+    ctx.fillStyle = '#9C9284';
     ctx.fillText('READING NOTE', PAD, y);
     y += 12;
     const noteBoxHeight = noteLines.length * 20 + 22;
     ctx.fillStyle = '#F8F6F0';
     ctx.fillRect(PAD, y, innerW, noteBoxHeight);
-    ctx.fillStyle = '#3A403A';
+    ctx.fillStyle = '#423B33';
     setFont(13);
     noteLines.forEach((line, i) => ctx.fillText(line, PAD + 18, y + 24 + i * 20));
     y += noteBoxHeight + 26;
@@ -2853,7 +3445,7 @@ const buildReceiptCanvas = ({ book, rating, review, noteText = '', dateLabel, fo
   y += 26;
   ctx.textAlign = 'center';
   setFont(9.5, '500');
-  ctx.fillStyle = '#A2A79F';
+  ctx.fillStyle = '#9C9284';
   (ctx as any).letterSpacing = '3px';
   ctx.fillText('THANK YOU FOR READING', W / 2, y);
   (ctx as any).letterSpacing = '0px';
@@ -2867,7 +3459,7 @@ const buildReceiptCanvas = ({ book, rating, review, noteText = '', dateLabel, fo
   const octx = out.getContext('2d') as CanvasRenderingContext2D;
   octx.drawImage(work, 0, 0);
   octx.scale(2, 2);
-  octx.strokeStyle = '#DCD8CF';
+  octx.strokeStyle = '#DED4C3';
   octx.lineWidth = 1.5;
   octx.setLineDash([6, 6]);
   octx.strokeRect(14, 14, W - 28, finalHeight - 28);
@@ -2895,9 +3487,642 @@ const downloadBlobFile = (blob: Blob, filename: string) => {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 };
 
+// ── 등장인물 정리 · 관계도 (읽는 중인 책) ─────────────────────────────
+const newId = (prefix: string) => `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+const characterTagLabel = (person: any): string => {
+  const value = String(person?.tag || '').trim();
+  return value;
+};
+
+const RelationshipGraph = ({ characters, relations, onClose }: any) => {
+  const people = (Array.isArray(characters) ? characters : []).filter((p: any) => String(p?.name || '').trim());
+  const nodes = people.map((person: any, index: number) => {
+    const total = Math.max(people.length, 1);
+    const angle = (Math.PI * 2 * index) / total - Math.PI / 2;
+    const radius = total <= 4 ? 78 : total <= 7 ? 96 : 112;
+    return {
+      ...person,
+      x: 160 + radius * Math.cos(angle),
+      y: 168 + radius * Math.sin(angle)
+    };
+  });
+  const byId = new Map(nodes.map((n: any) => [n.id, n]));
+  const edges = (Array.isArray(relations) ? relations : [])
+    .map((rel: any) => ({ ...rel, from: byId.get(rel.from), to: byId.get(rel.to) }))
+    .filter((rel: any) => rel.from && rel.to);
+
+  return (
+    <div className="fixed inset-0 bg-[#2A2520]/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+      <div className="bg-[#FDF9F0] w-full max-w-md rounded-2xl border border-[#EAE0CE] shadow-2xl overflow-hidden">
+        <div className="flex items-center justify-between px-4 py-3 border-b border-[#F1E9DB] bg-white">
+          <div>
+            <p className="text-[9.5px] tracking-[0.2em] text-[#A79C8C]">CHARACTER MAP</p>
+            <p className="text-[13px] font-semibold text-[#2A2520]">관계도 · {nodes.length}명</p>
+          </div>
+          <button onClick={onClose} className="p-1.5 rounded-lg text-[#857A6C] hover:bg-[#F7F2E6] cursor-pointer" aria-label="관계도 닫기">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+        <div className="p-2">
+          {nodes.length === 0 ? (
+            <div className="py-16 text-center text-[11.5px] text-[#857A6C]">
+              등장인물을 먼저 추가하면 관계도를 그려 드려요.
+            </div>
+          ) : (
+            <svg viewBox="0 0 320 336" className="w-full h-auto">
+              {edges.map((edge: any, index: number) => {
+                const mx = (edge.from.x + edge.to.x) / 2;
+                const my = (edge.from.y + edge.to.y) / 2;
+                return (
+                  <g key={`edge-${index}`}>
+                    <line
+                      x1={edge.from.x} y1={edge.from.y}
+                      x2={edge.to.x} y2={edge.to.y}
+                      stroke="#CDBBA1" strokeWidth="1.2" strokeDasharray="4 3"
+                    />
+                    {edge.label ? (
+                      <text
+                        x={mx} y={my - 3}
+                        textAnchor="middle"
+                        fontSize="7.5"
+                        fill="#857A6C"
+                        stroke="#FDF9F0"
+                        strokeWidth="3"
+                        paintOrder="stroke"
+                      >
+                        {String(edge.label).slice(0, 8)}
+                      </text>
+                    ) : null}
+                  </g>
+                );
+              })}
+              {nodes.map((node: any) => (
+                <g key={`node-${node.id}`}>
+                  <rect
+                    x={node.x - 40} y={node.y - 13}
+                    width="80" height="26" rx="9"
+                    fill="#FFFFFF" stroke="#D8E2D3" strokeWidth="1.2"
+                  />
+                  <text x={node.x} y={node.y + 3.5} textAnchor="middle" fontSize="9.5" fill="#3E5546" fontWeight="600">
+                    {String(node.name).slice(0, 7)}
+                  </text>
+                </g>
+              ))}
+            </svg>
+          )}
+        </div>
+        <div className="px-4 py-3 border-t border-[#F1E9DB] bg-white">
+          <p className="text-[10px] leading-relaxed text-[#857A6C]">
+            {edges.length > 0
+              ? `관계 ${edges.length}개 — 점선 위의 글자가 두 인물 사이의 관계예요.`
+              : '아래에서 두 인물을 골라 관계를 적으면 관계도에 선이 그려져요.'}
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const CharactersPanel = ({ characters, relations, onChange }: any) => {
+  const list = Array.isArray(characters) ? characters : [];
+  const relList = Array.isArray(relations) ? relations : [];
+  const [draft, setDraft] = useState<any>(null);
+  const [relationDraft, setRelationDraft] = useState({ from: '', to: '', label: '' });
+  const [graphOpen, setGraphOpen] = useState(false);
+
+  const startNew = () => setDraft({ id: '', name: '', desc: '', memo: '', tagKind: 'page', tagValue: '' });
+  const startEdit = (person: any) => {
+    const tag = String(person.tag || '');
+    const isPage = tag.startsWith('p.');
+    setDraft({
+      id: person.id,
+      name: person.name || '',
+      desc: person.desc || '',
+      memo: person.memo || '',
+      tagKind: isPage ? 'page' : (tag ? 'chapter' : 'page'),
+      tagValue: tag ? tag.replace(/^p\.|^ch\./, '') : ''
+    });
+  };
+
+  const saveDraft = () => {
+    if (!draft) return;
+    const name = String(draft.name || '').trim();
+    if (!name) return alert('등장인물 이름을 적어 주세요.');
+    const tagValue = String(draft.tagValue || '').trim();
+    const tag = tagValue ? `${draft.tagKind === 'chapter' ? 'ch.' : 'p.'}${tagValue}` : '';
+    const person = {
+      id: draft.id || newId('char'),
+      name,
+      desc: String(draft.desc || '').trim(),
+      memo: String(draft.memo || '').trim(),
+      tag
+    };
+    const next = draft.id ? list.map((p: any) => (p.id === draft.id ? person : p)) : [...list, person];
+    onChange({ characters: next });
+    setDraft(null);
+  };
+
+  const removePerson = (person: any) => {
+    if (!window.confirm(`'${person.name}'을(를) 등장인물 목록에서 지울까요?`)) return;
+    const next = list.filter((p: any) => p.id !== person.id);
+    const nextRelations = relList.filter((rel: any) => rel.from !== person.id && rel.to !== person.id);
+    onChange({ characters: next, relations: nextRelations });
+  };
+
+  const addRelation = () => {
+    if (!relationDraft.from || !relationDraft.to) return alert('두 인물을 골라 주세요.');
+    if (relationDraft.from === relationDraft.to) return alert('서로 다른 두 인물을 골라 주세요.');
+    const next = [...relList, {
+      id: newId('rel'),
+      from: relationDraft.from,
+      to: relationDraft.to,
+      label: String(relationDraft.label || '').trim()
+    }];
+    onChange({ relations: next });
+    setRelationDraft({ from: '', to: '', label: '' });
+  };
+
+  const removeRelation = (id: string) => onChange({ relations: relList.filter((rel: any) => rel.id !== id) });
+
+  return (
+    <div className="space-y-3">
+      <div className="bg-white rounded-2xl border border-[#EAE0CE] p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold text-[#423B33] flex items-center gap-1.5">
+              <HandBookmarkIcon className="w-3.5 h-3.5 text-[#C6604E]" />
+              등장인물 <span className="text-[10px] font-medium text-[#857A6C]">{list.length}명</span>
+            </p>
+            <p className="text-[10px] text-[#9C9284] mt-0.5">이름·한줄 설명·페이지/챕터를 적어 두면 완독할 때 독서 노트에 함께 정리돼요.</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setGraphOpen(true)}
+            className="flex-shrink-0 text-[10px] font-semibold text-[#55715E] bg-[#F1F5EC] border border-[#D8E2D3] rounded-full px-2.5 py-1.5 cursor-pointer hover:bg-[#E8F0E3] transition-colors"
+          >
+            관계도 보기
+          </button>
+        </div>
+
+        {list.length === 0 ? (
+          <div className="py-6 text-center rounded-xl bg-[#FDF9F0] border border-dashed border-[#E4DAC8]">
+            <p className="text-[11.5px] text-[#6B6157]">아직 정리한 등장인물이 없어요.</p>
+            <p className="text-[10px] text-[#9C9284] mt-1">이름이 헷갈릴 때 하나씩 적어 두면 책을 덮어도 기억에 남아요.</p>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {list.map((person: any) => (
+              <div key={person.id} className="rounded-xl border border-[#F1E9DB] bg-[#FFFCF4] px-3 py-2.5">
+                <div className="flex items-start gap-2.5">
+                  <span className="w-7 h-7 rounded-full bg-[#F1F5EC] border border-[#D8E2D3] text-[#55715E] text-[11px] font-semibold flex items-center justify-center flex-shrink-0">
+                    {String(person.name || '?').trim().charAt(0)}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-baseline gap-x-1.5">
+                      <p className="text-[12.5px] font-semibold text-[#2A2520]">{person.name}</p>
+                      {person.desc && <p className="text-[10.5px] text-[#857A6C] truncate">{person.desc}</p>}
+                    </div>
+                    {person.memo && (
+                      <p className="text-[11px] text-[#5D5449] leading-[1.65] mt-1 whitespace-pre-line">{person.memo}</p>
+                    )}
+                    {characterTagLabel(person) && (
+                      <span className="inline-block mt-1.5 text-[9.5px] text-[#7B5E43] bg-[#FCF5E4] border border-[#EADFC9] rounded-full px-2 py-0.5 tabular-nums">
+                        {characterTagLabel(person)}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-0.5 flex-shrink-0">
+                    <button type="button" onClick={() => startEdit(person)} className="p-1.5 rounded-md text-[#857A6C] hover:bg-[#F5EFE2] cursor-pointer" aria-label={`${person.name} 수정`}>
+                      <Pencil className="w-3 h-3" />
+                    </button>
+                    <button type="button" onClick={() => removePerson(person)} className="p-1.5 rounded-md text-[#9C9284] hover:bg-[#FBF5EF] hover:text-[#9A5B5B] cursor-pointer" aria-label={`${person.name} 삭제`}>
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {draft ? (
+          <div className="rounded-xl border border-[#D8E2D3] bg-[#F8FBF4] p-3 space-y-2.5">
+            <p className="text-[10px] font-semibold text-[#55715E]">{draft.id ? '등장인물 수정' : '등장인물 추가'}</p>
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="text"
+                value={draft.name}
+                onChange={e => setDraft({ ...draft, name: e.target.value })}
+                placeholder="이름 (예: 히스클리프)"
+                className="col-span-1 p-2 bg-white border border-[#EAE0CE] rounded-lg text-[12px] focus:outline-none focus:border-[#55715E]"
+              />
+              <input
+                type="text"
+                value={draft.desc}
+                onChange={e => setDraft({ ...draft, desc: e.target.value })}
+                placeholder="한줄 설명 (예: 장원의 주인)"
+                className="col-span-1 p-2 bg-white border border-[#EAE0CE] rounded-lg text-[12px] focus:outline-none focus:border-[#55715E]"
+              />
+            </div>
+            <textarea
+              value={draft.memo}
+              onChange={e => setDraft({ ...draft, memo: e.target.value })}
+              placeholder="기억하고 싶은 코멘트 (예: 처음엔 무심해 보이는데 뒤에서…) "
+              rows={2}
+              className="w-full p-2 bg-white border border-[#EAE0CE] rounded-lg text-[12px] leading-relaxed resize-none focus:outline-none focus:border-[#55715E]"
+            />
+            <div className="flex items-center gap-2">
+              <div className="flex gap-1 bg-white border border-[#EAE0CE] rounded-lg p-0.5">
+                {[{ k: 'page', label: '페이지' }, { k: 'chapter', label: '챕터' }].map(kind => (
+                  <button
+                    key={kind.k}
+                    type="button"
+                    onClick={() => setDraft({ ...draft, tagKind: kind.k })}
+                    className={`px-2 py-1 rounded-md text-[10px] cursor-pointer transition-colors ${draft.tagKind === kind.k ? 'bg-[#55715E] text-[#FFFDF6] font-semibold' : 'text-[#857A6C] hover:bg-[#F7F2E6]'}`}
+                  >
+                    {kind.label}
+                  </button>
+                ))}
+              </div>
+              <input
+                type="text"
+                value={draft.tagValue}
+                onChange={e => setDraft({ ...draft, tagValue: e.target.value })}
+                placeholder={draft.tagKind === 'page' ? '12' : '3'}
+                className="w-20 p-2 bg-white border border-[#EAE0CE] rounded-lg text-[12px] tabular-nums text-center focus:outline-none focus:border-[#55715E]"
+              />
+              <div className="ml-auto flex gap-1.5">
+                <button type="button" onClick={() => setDraft(null)} className="text-[10.5px] text-[#6B6157] px-2.5 py-1.5 rounded-lg border border-[#EAE0CE] bg-white cursor-pointer hover:bg-[#F7F2E6]">
+                  취소
+                </button>
+                <button type="button" onClick={saveDraft} className="text-[10.5px] font-semibold text-white bg-[#55715E] px-3 py-1.5 rounded-lg cursor-pointer hover:bg-[#48624F]">
+                  {draft.id ? '수정' : '추가'}
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={startNew}
+            className="w-full py-2.5 rounded-xl border border-dashed border-[#D8E2D3] bg-[#F8FBF4] text-[11px] text-[#55715E] font-medium cursor-pointer hover:bg-[#F1F5EC] transition-colors flex items-center justify-center gap-1.5"
+          >
+            <Plus className="w-3.5 h-3.5" /> 등장인물 추가
+          </button>
+        )}
+      </div>
+
+      {/* 관계 정리 */}
+      <div className="bg-white rounded-2xl border border-[#EAE0CE] p-4 space-y-3">
+        <div>
+          <p className="text-[11px] font-semibold text-[#423B33] flex items-center gap-1.5">
+            <Link2 className="w-3.5 h-3.5 text-[#7B5E43]" />
+            인물 사이 관계 <span className="text-[10px] font-medium text-[#857A6C]">{relList.length}개</span>
+          </p>
+          <p className="text-[10px] text-[#9C9284] mt-0.5">관계를 적으면 관계도에 점선으로 이어져요.</p>
+        </div>
+
+        {relList.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {relList.map((rel: any) => {
+              const from = list.find((p: any) => p.id === rel.from)?.name || '?';
+              const to = list.find((p: any) => p.id === rel.to)?.name || '?';
+              return (
+                <span key={rel.id} className="inline-flex items-center gap-1 text-[10.5px] text-[#423B33] bg-[#FFFCF4] border border-[#F1E9DB] rounded-full pl-2.5 pr-1 py-1">
+                  {from}{rel.label ? ` — ${rel.label}` : ' —'} {to}
+                  <button
+                    type="button"
+                    onClick={() => removeRelation(rel.id)}
+                    className="p-0.5 rounded-full text-[#A79C8C] hover:text-[#9A5B5B] cursor-pointer"
+                    aria-label="관계 지우기"
+                  >
+                    <X className="w-2.5 h-2.5" />
+                  </button>
+                </span>
+              );
+            })}
+          </div>
+        )}
+
+        {list.length >= 2 ? (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <select
+              value={relationDraft.from}
+              onChange={e => setRelationDraft({ ...relationDraft, from: e.target.value })}
+              className="flex-1 min-w-[88px] p-2 bg-[#FDF9F0] border border-[#EAE0CE] rounded-lg text-[11.5px] focus:outline-none focus:border-[#55715E]"
+              aria-label="관계의 첫 인물"
+            >
+              <option value="">인물</option>
+              {list.map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+            <input
+              type="text"
+              value={relationDraft.label}
+              onChange={e => setRelationDraft({ ...relationDraft, label: e.target.value })}
+              placeholder="관계 (예: 애증)"
+              className="flex-1 min-w-[92px] p-2 bg-[#FDF9F0] border border-[#EAE0CE] rounded-lg text-[11.5px] focus:outline-none focus:border-[#55715E]"
+            />
+            <select
+              value={relationDraft.to}
+              onChange={e => setRelationDraft({ ...relationDraft, to: e.target.value })}
+              className="flex-1 min-w-[88px] p-2 bg-[#FDF9F0] border border-[#EAE0CE] rounded-lg text-[11.5px] focus:outline-none focus:border-[#55715E]"
+              aria-label="관계의 두 번째 인물"
+            >
+              <option value="">인물</option>
+              {list.map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+            <button
+              type="button"
+              onClick={addRelation}
+              className="text-[10.5px] font-semibold text-white bg-[#7B5E43] px-3 py-2 rounded-lg cursor-pointer hover:bg-[#6A4F37] transition-colors"
+            >
+              잇기
+            </button>
+          </div>
+        ) : (
+          <p className="text-[10px] text-[#A79C8C]">등장인물을 두 명 이상 추가하면 관계를 이어 줄 수 있어요.</p>
+        )}
+      </div>
+
+      {graphOpen && (
+        <RelationshipGraph characters={list} relations={relList} onClose={() => setGraphOpen(false)} />
+      )}
+    </div>
+  );
+};
+
+// ── 스케치 메모 (아이패드 Apple Pencil · 터치 · 마우스) ─────────────────
+const SKETCH_COLORS = ['#2A2520', '#55715E', '#C6604E', '#E9C46A', '#8FA6B8'];
+
+const SketchPad = ({ book, user, onInsertToNote, onNotify, onSaved }: any) => {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [open, setOpen] = useState(false);
+  const [tool, setTool] = useState<'pen' | 'eraser'>('pen');
+  const [penColor, setPenColor] = useState(SKETCH_COLORS[0]);
+  const [penWidth, setPenWidth] = useState(3);
+  const [savedImage, setSavedImage] = useState(String(book?.sketchImage || ''));
+  const [isSaving, setIsSaving] = useState(false);
+  const [notice, setNotice] = useState('');
+  const drawing = useRef(false);
+  const lastPoint = useRef<{ x: number; y: number } | null>(null);
+
+  const paintSaved = () => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    if (savedImage) {
+      const img = new Image();
+      img.onload = () => ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      img.src = savedImage;
+    }
+  };
+
+  useEffect(() => {
+    if (open) paintSaved();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  const pointOf = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return { x: 0, y: 0 };
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: ((event.clientX - rect.left) / Math.max(rect.width, 1)) * canvas.width,
+      y: ((event.clientY - rect.top) / Math.max(rect.height, 1)) * canvas.height
+    };
+  };
+
+  const strokeTo = (point: { x: number; y: number }) => {
+    const canvas = canvasRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
+    ctx.strokeStyle = tool === 'eraser' ? '#FFFFFF' : penColor;
+    ctx.lineWidth = tool === 'eraser' ? penWidth * 4 : penWidth;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    const from = lastPoint.current || point;
+    ctx.beginPath();
+    ctx.moveTo(from.x, from.y);
+    ctx.lineTo(point.x, point.y);
+    ctx.stroke();
+    lastPoint.current = point;
+  };
+
+  const handlePointerDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    event.preventDefault();
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    try { canvas.setPointerCapture(event.pointerId); } catch { /* 캡처 못 해도 그리기 계속 */ }
+    drawing.current = true;
+    lastPoint.current = null;
+    strokeTo(pointOf(event));
+  };
+
+  const handlePointerMove = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!drawing.current) return;
+    event.preventDefault();
+    strokeTo(pointOf(event));
+  };
+
+  const handlePointerUp = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!drawing.current) return;
+    event.preventDefault();
+    drawing.current = false;
+    lastPoint.current = null;
+    const canvas = canvasRef.current;
+    if (canvas) {
+      try { canvas.releasePointerCapture(event.pointerId); } catch { /* 이미 풀렸으면 무시 */ }
+    }
+  };
+
+  const exportSketch = (): string => {
+    const canvas = canvasRef.current;
+    if (!canvas) return '';
+    const first = canvas.toDataURL('image/jpeg', 0.75);
+    if (dataUrlKilobytes(first) <= 300) return first;
+    return canvas.toDataURL('image/jpeg', 0.55);
+  };
+
+  const handleSaveSketch = async () => {
+    if (!user || !book?.id || isSaving) return;
+    setIsSaving(true);
+    setNotice('');
+    try {
+      const dataUrl = exportSketch();
+      await setDoc(doc(db, 'users', user.uid, 'books', book.id), { sketchImage: dataUrl, sketchUpdatedAt: Date.now() }, { merge: true });
+      setSavedImage(dataUrl);
+      setNotice(`스케치를 저장했어요. (약 ${dataUrlKilobytes(dataUrl)}KB)`);
+      if (onSaved) onSaved(dataUrl);
+      if (onNotify) onNotify('스케치 메모를 저장했어요');
+    } catch (e) {
+      console.error(e);
+      setNotice('스케치를 저장하지 못했어요. 잠시 후 다시 시도해 주세요.');
+    }
+    setIsSaving(false);
+  };
+
+  const handleClearSketch = () => {
+    if (!window.confirm('지금 캔버스를 모두 지울까요? 저장하기 전에는 되돌릴 수 없어요.')) return;
+    paintSaved();
+    setNotice('');
+  };
+
+  const handleDeleteSaved = async () => {
+    if (!user || !book?.id) return;
+    if (!window.confirm('저장해 둔 스케치를 지울까요? 독서 노트에 넣은 그림은 그대로 남아요.')) return;
+    try {
+      await setDoc(doc(db, 'users', user.uid, 'books', book.id), { sketchImage: '' }, { merge: true });
+      setSavedImage('');
+      if (onSaved) onSaved('');
+      const canvas = canvasRef.current;
+      const ctx = canvas?.getContext('2d');
+      if (canvas && ctx) {
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+      setNotice('저장해 둔 스케치를 지웠어요.');
+    } catch (e) {
+      console.error(e);
+      setNotice('스케치를 지우지 못했어요.');
+    }
+  };
+
+  const handleInsertToNote = async () => {
+    if (!onInsertToNote) return;
+    const dataUrl = savedImage || exportSketch();
+    if (!dataUrl) return;
+    onInsertToNote(buildSketchHtml(dataUrl));
+    if (!savedImage) await handleSaveSketch();
+    else if (onNotify) onNotify('스케치를 독서 노트에 넣었어요');
+  };
+
+  return (
+    <div className="bg-white rounded-2xl border border-[#EAE0CE] overflow-hidden">
+      <button
+        type="button"
+        onClick={() => setOpen(v => !v)}
+        className="w-full px-4 py-3 flex items-center justify-between gap-2 cursor-pointer hover:bg-[#FCF6E9] transition-colors"
+        aria-expanded={open}
+      >
+        <span className="flex items-center gap-2 min-w-0">
+          <span className="w-6 h-6 rounded-md bg-[#FCF5E4] border border-[#EADFC9] flex items-center justify-center text-[#7B5E43] flex-shrink-0">
+            <Feather className="w-3.5 h-3.5" />
+          </span>
+          <span className="text-[11.5px] font-semibold text-[#2A2520]">스케치 메모</span>
+          <span className="text-[10px] text-[#9C9284] truncate">
+            {savedImage ? '저장된 그림이 있어요' : '아이패드 펜슬로 그려 두기'}
+          </span>
+        </span>
+        <ChevronLeft className={`w-4 h-4 text-[#A79C8C] transition-transform ${open ? '-rotate-90' : 'rotate-180'}`} />
+      </button>
+
+      {open && (
+        <div className="px-3 pb-3 space-y-2.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex gap-1 bg-[#FDF9F0] border border-[#EAE0CE] rounded-lg p-0.5">
+              <button
+                type="button"
+                onClick={() => setTool('pen')}
+                className={`px-2 py-1 rounded-md text-[10px] cursor-pointer ${tool === 'pen' ? 'bg-[#55715E] text-white font-semibold' : 'text-[#857A6C]'}`}
+              >
+                펜
+              </button>
+              <button
+                type="button"
+                onClick={() => setTool('eraser')}
+                className={`px-2 py-1 rounded-md text-[10px] cursor-pointer ${tool === 'eraser' ? 'bg-[#7B5E43] text-white font-semibold' : 'text-[#857A6C]'}`}
+              >
+                지우개
+              </button>
+            </div>
+            {SKETCH_COLORS.map(color => (
+              <button
+                key={color}
+                type="button"
+                onClick={() => { setPenColor(color); setTool('pen'); }}
+                aria-label={`스케치 색 ${color}`}
+                aria-pressed={penColor === color && tool === 'pen'}
+                className={`w-5 h-5 rounded-full cursor-pointer transition-transform ${penColor === color && tool === 'pen' ? 'ring-2 ring-[#2A2520]/40 ring-offset-1 scale-110' : 'ring-1 ring-inset ring-black/10'}`}
+                style={{ backgroundColor: color }}
+              />
+            ))}
+            <div className="flex gap-1 ml-auto">
+              {[2, 3, 6].map(width => (
+                <button
+                  key={width}
+                  type="button"
+                  onClick={() => setPenWidth(width)}
+                  className={`w-7 h-7 rounded-md border text-[10px] cursor-pointer ${penWidth === width ? 'border-[#55715E] bg-[#F1F5EC] text-[#55715E] font-semibold' : 'border-[#EAE0CE] text-[#857A6C] bg-white'}`}
+                  aria-label={`펜 굵기 ${width}`}
+                >
+                  {width}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <canvas
+            ref={canvasRef}
+            width={1200}
+            height={720}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerUp}
+            onPointerLeave={handlePointerUp}
+            className="sketch-canvas w-full h-auto rounded-xl border border-[#EAE0CE] bg-white shadow-[inset_0_1px_3px_rgba(123,94,67,0.08)]"
+          />
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleSaveSketch}
+              disabled={isSaving}
+              className="text-[10.5px] font-semibold text-white bg-[#55715E] px-3 py-2 rounded-lg cursor-pointer hover:bg-[#48624F] disabled:opacity-60 flex items-center gap-1.5"
+            >
+              {isSaving ? <Loader2 className="w-3 h-3 animate-spin" /> : <Save className="w-3 h-3" />}
+              스케치 저장
+            </button>
+            <button
+              type="button"
+              onClick={handleInsertToNote}
+              className="text-[10.5px] font-medium text-[#7B5E43] bg-[#FCF5E4] border border-[#EADFC9] px-3 py-2 rounded-lg cursor-pointer hover:bg-[#F8EFD9] flex items-center gap-1.5"
+            >
+              <BookOpen className="w-3 h-3" /> 노트에 넣기
+            </button>
+            <button
+              type="button"
+              onClick={handleClearSketch}
+              className="text-[10.5px] text-[#6B6157] bg-white border border-[#EAE0CE] px-3 py-2 rounded-lg cursor-pointer hover:bg-[#F7F2E6]"
+            >
+              캔버스 비우기
+            </button>
+            {savedImage && (
+              <button
+                type="button"
+                onClick={handleDeleteSaved}
+                className="ml-auto text-[10.5px] text-[#9A5B5B] bg-[#FBF5EF] border border-[#F0E2E0] px-3 py-2 rounded-lg cursor-pointer hover:bg-[#F7EDEC]"
+              >
+                저장된 그림 지우기
+              </button>
+            )}
+          </div>
+          <p className="text-[9.5px] leading-relaxed text-[#A79C8C]">
+            {notice || '손글씨·드로잉 그대로 저장되고, 완독할 때 독서 노트에 함께 들어가요. 그림은 자동으로 줄여 저장해요.'}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+};
+
 // [5] 도서 상세 뷰 (독서노트, AI 대화 요약 연동, 감성 영수증)
 const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading }: any) => {
-  const [activeTab, setActiveTab] = useState<'note' | 'info' | 'aiChat' | 'receipt'>('note');
+  const [activeTab, setActiveTab] = useState<'note' | 'info' | 'aiChat' | 'characters' | 'receipt'>('note');
   const [noteHtml, setNoteHtml] = useState(book.noteHtml || '');
   const [rating, setRating] = useState(book.rating || 0);
   const [review, setReview] = useState(book.review || '');
@@ -2905,8 +4130,13 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
   const [endDate, setEndDate] = useState(book.endDate || '');
   const [readFormats, setReadFormats] = useState<string[]>(readFormatList(book));
   // 책등 색·표시 제목은 언제든 바꿀 수 있다
-  const [spineColor, setSpineColor] = useState(book.spineColor || '#5D7264');
+  const [spineColor, setSpineColor] = useState(book.spineColor || '#55715E');
+  const [spineImage, setSpineImage] = useState(book.spineImage || '');
   const [displayTitle, setDisplayTitle] = useState(book.displayTitle || book.title || '');
+  // 등장인물 정리 · 관계도 — 적는 즉시 이 책에 저장해 둔다
+  const [characters, setCharacters] = useState<any[]>(Array.isArray(book.characters) ? book.characters : []);
+  const [relations, setRelations] = useState<any[]>(Array.isArray(book.relations) ? book.relations : []);
+  const [sketchImage, setSketchImage] = useState(String(book.sketchImage || ''));
   // '읽을 책'에서 적어둔 메모 — 읽는 중·완독한 뒤에도 남는 기록
   const [wishMemo, setWishMemo] = useState(wishMemoOf(book));
   const [isSaved, setIsSaved] = useState(false);
@@ -2943,6 +4173,31 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
     setToast(message);
     if (toastTimer.current) clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToast(''), 2200);
+  };
+
+  // 등장인물·관계 변경 → 화면 + Firestore에 바로 저장
+  const saveCharacterSheet = async (patch: { characters?: any[]; relations?: any[] }) => {
+    if (patch.characters) setCharacters(patch.characters);
+    if (patch.relations) setRelations(patch.relations);
+    if (!user || !book?.id) return;
+    try {
+      await setDoc(doc(db, 'users', user.uid, 'books', book.id), patch, { merge: true });
+    } catch (e) {
+      console.error(e);
+      showToast('등장인물을 저장하지 못했어요');
+    }
+  };
+
+  // 완독한 책: 등장인물·스케치를 지금 독서 노트에 합본한다 (이미 합본된 블록은 새 내용으로 교체)
+  const handleMergeIntoNote = () => {
+    const charactersHtml = buildCharactersHtml(characters, relations);
+    const sketchHtml = buildSketchHtml(sketchImage);
+    let merged = editorRef.current ? editorRef.current.innerHTML : noteHtml;
+    if (charactersHtml) merged = mergeBlockIntoNote(merged, CHARS_BLOCK_START, CHARS_BLOCK_END, charactersHtml);
+    if (sketchHtml) merged = mergeBlockIntoNote(merged, SKETCH_BLOCK_START, SKETCH_BLOCK_END, sketchHtml);
+    setNoteHtml(merged);
+    if (editorRef.current) editorRef.current.innerHTML = merged;
+    showToast('등장인물을 독서 노트에 담았어요');
   };
 
   const toggleReadFormat = (option: string) =>
@@ -2983,6 +4238,7 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
         noteHtml: currentHtml, rating: normalizeRating(rating), review, startDate, endDate, readFormat: readFormats,
         wishMemo: wishMemo.trim().slice(0, WISH_MEMO_MAX),
         spineColor,
+        spineImage,
         displayTitle: displayTitle.trim() || book.title
       }, { merge: true });
 
@@ -3036,9 +4292,10 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
     }
   };
 
-  const tabItems: { key: 'note' | 'aiChat' | 'info' | 'receipt', label: string }[] = [
+  const tabItems: { key: 'note' | 'aiChat' | 'characters' | 'info' | 'receipt', label: string }[] = [
     { key: 'note', label: '독서 노트' },
     { key: 'aiChat', label: 'AI 독서 모임' },
+    { key: 'characters', label: '등장인물' },
     { key: 'info', label: '평가·일자' },
     { key: 'receipt', label: '영수증' }
   ];
@@ -3047,14 +4304,14 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
     <div className="max-w-2xl mx-auto space-y-4">
       <div className="flex items-center justify-between gap-3 pb-1">
         <div className="min-w-0">
-          <p className="text-[10px] tracking-[0.14em] text-[#A2A79F] mb-1">READING NOTE</p>
-          <h2 className="font-semibold text-[17px] text-[#1E2320] truncate">
+          <p className="text-[10px] tracking-[0.14em] text-[#9C9284] mb-1">READING NOTE</p>
+          <h2 className="font-semibold text-[17px] text-[#2A2520] truncate">
             {book.title}
           </h2>
         </div>
         <button
           onClick={handleSaveAll}
-          className="bg-[#1E2320] hover:bg-[#333934] text-white px-4 py-2 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer flex-shrink-0 transition-colors"
+          className="bg-[#2A2520] hover:bg-[#3B352E] text-white px-4 py-2 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer flex-shrink-0 transition-colors"
         >
           {isSaved ? "저장 완료" : <><Save className="w-3.5 h-3.5" /> 기록 저장</>}
         </button>
@@ -3062,10 +4319,10 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
 
       {/* 덮어둔 책 안내 + 다시 읽기 */}
       {isAbandoned && (
-        <div className="bg-white border border-[#EAE6DF] rounded-2xl px-4 py-3.5 flex items-center justify-between gap-3 shadow-[0_1px_2px_rgba(30,35,32,0.03)]">
+        <div className="bg-white border border-[#EAE0CE] rounded-2xl px-4 py-3.5 flex items-center justify-between gap-3 shadow-[0_1px_2px_rgba(30,35,32,0.03)]">
           <div className="min-w-0">
-            <p className="text-[10px] tracking-[0.12em] text-[#A2A79F] mb-1">잠시 덮어둔 책</p>
-            <p className="text-[11.5px] text-[#3A403A] leading-relaxed">
+            <p className="text-[10px] tracking-[0.12em] text-[#9C9284] mb-1">잠시 덮어둔 책</p>
+            <p className="text-[11.5px] text-[#423B33] leading-relaxed">
               {Number(book.currentPage) > 0 && <>{Number(book.currentPage)}쪽까지 읽었어요. </>}
               {book.abandonReason ? `‘${book.abandonReason}’ — ` : ''}다시 펼치면 그 자리에서 이어 읽을 수 있어요.
             </p>
@@ -3073,7 +4330,7 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
           <button
             onClick={handleResumeReading}
             disabled={isResuming}
-            className="flex-shrink-0 bg-[#4F6354] hover:bg-[#445747] disabled:opacity-60 text-white px-3.5 py-2 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
+            className="flex-shrink-0 bg-[#55715E] hover:bg-[#48624F] disabled:opacity-60 text-white px-3.5 py-2 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
           >
             {isResuming ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
             다시 읽기
@@ -3082,7 +4339,7 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
       )}
 
       {/* 세그먼트 탭 */}
-      <div className="flex gap-1 bg-[#F3F1EA] p-1 rounded-xl">
+      <div className="flex gap-1 bg-[#F3ECDF] p-1 rounded-xl overflow-x-auto soft-scroll">
         {tabItems.map(t => (
           <button
             key={t.key}
@@ -3093,7 +4350,7 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
               }
               setActiveTab(t.key);
             }}
-            className={`flex-1 py-2 text-[11px] rounded-lg transition-all cursor-pointer ${activeTab === t.key ? 'bg-white text-[#1E2320] font-semibold shadow-[0_1px_2px_rgba(30,35,32,0.08)]' : 'text-[#8D938C] font-medium hover:text-[#6E746D]'}`}
+            className={`flex-1 min-w-0 py-2 px-1 text-[10.5px] rounded-lg transition-all cursor-pointer whitespace-nowrap ${activeTab === t.key ? 'bg-white text-[#2A2520] font-semibold shadow-[0_1px_2px_rgba(42,37,32,0.08)]' : 'text-[#857A6C] font-medium hover:text-[#6B6157]'}`}
           >
             {t.label}
           </button>
@@ -3102,11 +4359,26 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
 
       <div className="min-h-[420px]">
         {activeTab === 'note' && (
-          <NoteEditor
-            apiKey={apiKey}
-            initialHtml={noteHtml}
-            editorRef={editorRef}
-          />
+          <div className="space-y-3">
+            <NoteEditor
+              apiKey={apiKey}
+              initialHtml={noteHtml}
+              editorRef={editorRef}
+            />
+            <SketchPad
+              book={book}
+              user={user}
+              onNotify={showToast}
+              onSaved={setSketchImage}
+              onInsertToNote={(blockHtml: string) => {
+                const currentHtml = editorRef.current ? editorRef.current.innerHTML : noteHtml;
+                const merged = mergeBlockIntoNote(currentHtml, SKETCH_BLOCK_START, SKETCH_BLOCK_END, blockHtml);
+                setNoteHtml(merged);
+                if (editorRef.current) editorRef.current.innerHTML = merged;
+                showToast('스케치를 독서 노트에 넣었어요');
+              }}
+            />
+          </div>
         )}
 
         {activeTab === 'aiChat' && (
@@ -3116,30 +4388,55 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
             noteHtml={noteHtml}
             review={review}
             nickname={nickname}
+            userId={user?.uid}
+            onNotify={showToast}
             onApplyToNote={(summaryText: string) => {
-              const summaryBlock = `<br><div style="border-left: 3px solid #4F6354; padding: 10px 14px; background: #F7F8F5; border-radius: 4px; margin: 12px 0;"><strong style="font-size: 0.85em; color: #4F6354; letter-spacing: 0.06em;">[AI 독서 모임 정리]</strong><br>${summaryText.replace(/\n/g, '<br>')}</div><br>`;
+              const summaryBlock = `<br><div style="border-left: 3px solid #55715E; padding: 10px 14px; background: #F3F6EE; border-radius: 4px; margin: 12px 0;"><strong style="font-size: 0.85em; color: #55715E; letter-spacing: 0.06em;">[AI 독서 모임 정리]</strong><br>${summaryText.replace(/\n/g, '<br>')}</div><br>`;
               const currentHtml = editorRef.current ? editorRef.current.innerHTML : noteHtml;
               const mergedHtml = `${currentHtml || ''}${summaryBlock}`;
               setNoteHtml(mergedHtml);
               if (editorRef.current) editorRef.current.innerHTML = mergedHtml;
               setActiveTab('note');
-              alert("독서 모임 대화 요약이 노트에 쏙 반영되었습니다!");
+              showToast('대화 요약을 독서 노트에 담았어요');
             }}
           />
         )}
 
+        {activeTab === 'characters' && (
+          <div className="space-y-3">
+            <CharactersPanel
+              characters={characters}
+              relations={relations}
+              onChange={saveCharacterSheet}
+            />
+            <div className="bg-[#FCF6E9] border border-[#F1E9DB] rounded-2xl px-4 py-3.5">
+              <p className="text-[10.5px] leading-relaxed text-[#5D5449]">
+                다 읽고 <span className="font-semibold text-[#7B5E43]">‘다 읽었어요’</span>를 누르면 여기 적어 둔 등장인물과 관계가 독서 노트에 깔끔하게 합쳐져요. 건너뛰었을 때는 아래 버튼으로 바로 넣을 수 있어요.
+              </p>
+              <button
+                type="button"
+                onClick={handleMergeIntoNote}
+                disabled={characters.length === 0 && !sketchImage}
+                className="mt-2.5 w-full py-2.5 rounded-xl text-[11px] font-semibold text-[#7B5E43] bg-white border border-[#EADFC9] hover:bg-[#FCF5E4] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors flex items-center justify-center gap-1.5"
+              >
+                <BookOpen className="w-3.5 h-3.5" /> 지금 독서 노트에 합본하기
+              </button>
+            </div>
+          </div>
+        )}
+
         {activeTab === 'info' && (
-          <div className="bg-white p-6 rounded-2xl border border-[#EAE6DF] space-y-5">
+          <div className="bg-white p-6 rounded-2xl border border-[#EAE0CE] space-y-5">
             <div>
               <div className="flex items-baseline justify-between mb-2">
-                <label className="block text-[11px] font-medium text-[#6E746D]">
-                  별점 <span className="text-[#A2A79F] font-normal">(별의 왼쪽 절반을 누르면 0.5점)</span>
+                <label className="block text-[11px] font-medium text-[#6B6157]">
+                  별점 <span className="text-[#9C9284] font-normal">(별의 왼쪽 절반을 누르면 0.5점)</span>
                 </label>
                 {rating > 0 && (
                   <button
                     type="button"
                     onClick={() => setRating(0)}
-                    className="text-[10px] text-[#A2A79F] hover:text-[#6E746D] underline underline-offset-2 cursor-pointer transition-colors"
+                    className="text-[10px] text-[#9C9284] hover:text-[#6B6157] underline underline-offset-2 cursor-pointer transition-colors"
                   >
                     지우기
                   </button>
@@ -3150,7 +4447,7 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
                   const fill = Math.max(0, Math.min(1, normalizeRating(rating) - (star - 1)));
                   return (
                     <span key={star} className="relative inline-block text-2xl leading-none select-none">
-                      <span className="text-[#DCD8CF]">★</span>
+                      <span className="text-[#DED4C3]">★</span>
                       <span
                         className="absolute inset-y-0 left-0 overflow-hidden whitespace-nowrap text-[#7B5E43]"
                         style={{ width: `${fill * 100}%` }}
@@ -3172,13 +4469,13 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
                     </span>
                   );
                 })}
-                <span className="ml-2 text-[11px] font-semibold text-[#6E746D] tabular-nums">{formatRatingValue(rating)}점</span>
+                <span className="ml-2 text-[11px] font-semibold text-[#6B6157] tabular-nums">{formatRatingValue(rating)}점</span>
               </div>
             </div>
 
             <div>
-              <label className="block text-[11px] font-medium text-[#6E746D] mb-2">
-                한줄평 <span className="text-[#A2A79F] font-normal">(영수증에 그대로 담겨요 · 여러 줄 가능)</span>
+              <label className="block text-[11px] font-medium text-[#6B6157] mb-2">
+                한줄평 <span className="text-[#9C9284] font-normal">(영수증에 그대로 담겨요 · 여러 줄 가능)</span>
               </label>
               <textarea
                 value={review}
@@ -3186,13 +4483,13 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
                 placeholder="이 책을 한 줄로 요약한다면?"
                 rows={3}
                 maxLength={600}
-                className="w-full p-3 bg-[#FAF9F6] border border-[#EAE6DF] rounded-lg text-[13px] leading-relaxed resize-y focus:outline-none focus:border-[#4F6354] focus:bg-white placeholder:text-[#B5B9B2]"
+                className="w-full p-3 bg-[#FDF9F0] border border-[#EAE0CE] rounded-lg text-[13px] leading-relaxed resize-y focus:outline-none focus:border-[#55715E] focus:bg-white placeholder:text-[#B3A899]"
               />
             </div>
 
             <div>
-              <p className="text-[11px] font-medium text-[#6E746D] mb-1.5">
-                읽기 방식 <span className="text-[#A2A79F] font-normal">(선택 · 복수 선택 · 영수증 SOURCE에 표시)</span>
+              <p className="text-[11px] font-medium text-[#6B6157] mb-1.5">
+                읽기 방식 <span className="text-[#9C9284] font-normal">(선택 · 복수 선택 · 영수증 SOURCE에 표시)</span>
               </p>
               <ChipGroup options={READ_FORMAT_OPTIONS} values={readFormats} onToggle={toggleReadFormat} ariaLabel="읽기 방식" />
             </div>
@@ -3200,10 +4497,10 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
             {book.status === 'wishlist' && (
               <div>
                 <div className="flex items-baseline justify-between mb-1.5">
-                  <label className="text-[11px] font-medium text-[#6E746D]">
-                    왜 이 책을 읽고 싶었나요? <span className="text-[#A2A79F] font-normal">(선택)</span>
+                  <label className="text-[11px] font-medium text-[#6B6157]">
+                    왜 이 책을 읽고 싶었나요? <span className="text-[#9C9284] font-normal">(선택)</span>
                   </label>
-                  <span className="text-[9.5px] text-[#B5B9B2] tabular-nums">{wishMemo.length}/{WISH_MEMO_MAX}</span>
+                  <span className="text-[9.5px] text-[#B3A899] tabular-nums">{wishMemo.length}/{WISH_MEMO_MAX}</span>
                 </div>
                 <textarea
                   value={wishMemo}
@@ -3211,30 +4508,30 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
                   placeholder="예: 서점에서 첫 문장을 읽고 끌렸어요."
                   maxLength={WISH_MEMO_MAX}
                   rows={3}
-                  className="w-full p-3 bg-[#FAF9F6] border border-[#EAE6DF] rounded-lg text-[12.5px] leading-relaxed resize-none focus:outline-none focus:border-[#4F6354] focus:bg-white placeholder:text-[#B5B9B2]"
+                  className="w-full p-3 bg-[#FDF9F0] border border-[#EAE0CE] rounded-lg text-[12.5px] leading-relaxed resize-none focus:outline-none focus:border-[#55715E] focus:bg-white placeholder:text-[#B3A899]"
                 />
-                <p className="text-[10px] text-[#A2A79F] mt-1.5 leading-relaxed">
+                <p className="text-[10px] text-[#9C9284] mt-1.5 leading-relaxed">
                   한 줄 적어두면 나중에 펼칠 때 마음이 이어져요. 위의 ‘기록 저장’을 누르면 함께 저장됩니다.
                 </p>
               </div>
             )}
 
             {book.status !== 'wishlist' && wishMemoOf(book) && (
-              <div className="rounded-xl bg-[#FBF9F4] border border-[#F0EDE6] px-3.5 py-3">
-                <p className="text-[10px] tracking-[0.1em] text-[#A2A79F] mb-1.5">읽고 싶었던 이유</p>
-                <p className="text-[12px] leading-[1.75] text-[#5A6059] whitespace-pre-line">{wishMemoOf(book)}</p>
+              <div className="rounded-xl bg-[#FCF6E9] border border-[#F1E9DB] px-3.5 py-3">
+                <p className="text-[10px] tracking-[0.1em] text-[#9C9284] mb-1.5">읽고 싶었던 이유</p>
+                <p className="text-[12px] leading-[1.75] text-[#5D5449] whitespace-pre-line">{wishMemoOf(book)}</p>
               </div>
             )}
 
             {book.status === 'wishlist' && (readSourceList(book).length > 0 || readFormats.length > 0) && (
-              <div className="rounded-xl bg-[#FAF9F6] border border-[#F0EDE6] px-3.5 py-3">
-                <p className="text-[10px] tracking-[0.1em] text-[#A2A79F] mb-1.5">어디서 · 어떻게 읽을까요</p>
+              <div className="rounded-xl bg-[#FDF9F0] border border-[#F1E9DB] px-3.5 py-3">
+                <p className="text-[10px] tracking-[0.1em] text-[#9C9284] mb-1.5">어디서 · 어떻게 읽을까요</p>
                 <div className="flex flex-wrap gap-1.5">
                   {readSourceList(book).map((source: string) => (
-                    <span key={`s-${source}`} className="text-[11px] text-[#4F6354] bg-white border border-[#DFE5DC] rounded-full px-2.5 py-1">{source}</span>
+                    <span key={`s-${source}`} className="text-[11px] text-[#55715E] bg-white border border-[#D8E2D3] rounded-full px-2.5 py-1">{source}</span>
                   ))}
                   {readFormats.map((format: string) => (
-                    <span key={`f-${format}`} className="text-[11px] text-[#7B5E43] bg-white border border-[#EADFD0] rounded-full px-2.5 py-1">{format}</span>
+                    <span key={`f-${format}`} className="text-[11px] text-[#7B5E43] bg-white border border-[#E7D8C2] rounded-full px-2.5 py-1">{format}</span>
                   ))}
                 </div>
               </div>
@@ -3242,62 +4539,65 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-[11px] font-medium text-[#6E746D] mb-1">읽기 시작한 날</label>
+                <label className="block text-[11px] font-medium text-[#6B6157] mb-1">읽기 시작한 날</label>
                 <input
                   type="date"
                   value={startDate}
                   onChange={e => setStartDate(e.target.value)}
-                  className="w-full p-2.5 bg-[#FAF9F6] border border-[#EAE6DF] rounded-lg text-[12px] focus:outline-none focus:border-[#4F6354] focus:bg-white"
+                  className="w-full p-2.5 bg-[#FDF9F0] border border-[#EAE0CE] rounded-lg text-[12px] focus:outline-none focus:border-[#55715E] focus:bg-white"
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-medium text-[#6E746D] mb-1">다 읽은 날</label>
+                <label className="block text-[11px] font-medium text-[#6B6157] mb-1">다 읽은 날</label>
                 <input
                   type="date"
                   value={endDate}
                   onChange={e => setEndDate(e.target.value)}
-                  className="w-full p-2.5 bg-[#FAF9F6] border border-[#EAE6DF] rounded-lg text-[12px] focus:outline-none focus:border-[#4F6354] focus:bg-white"
+                  className="w-full p-2.5 bg-[#FDF9F0] border border-[#EAE0CE] rounded-lg text-[12px] focus:outline-none focus:border-[#55715E] focus:bg-white"
                 />
               </div>
             </div>
 
             {/* 책등 색·표시 제목은 언제든 바꿀 수 있다 (한 번 지정한 색도 다시 고르기) */}
-            <div className="pt-4 border-t border-[#F3F1EA]">
+            <div className="pt-4 border-t border-[#F3ECDF]">
               <div className="flex items-center justify-between gap-2 mb-1">
-                <p className="text-[11px] font-semibold text-[#3A403A]">책등 꾸미기</p>
+                <p className="text-[11px] font-semibold text-[#423B33]">책등 꾸미기</p>
                 <button
                   type="button"
                   onClick={handleSaveAll}
-                  className="text-[10px] font-semibold text-[#4F6354] bg-[#F4F6F3] border border-[#DFE5DC] rounded-full px-2.5 py-1 cursor-pointer hover:bg-[#EEF1EC] transition-colors"
+                  className="text-[10px] font-semibold text-[#55715E] bg-[#F1F5EC] border border-[#D8E2D3] rounded-full px-2.5 py-1 cursor-pointer hover:bg-[#EBF1E6] transition-colors"
                 >
                   책등 저장
                 </button>
               </div>
-              <p className="text-[10px] text-[#A2A79F] mb-3 leading-relaxed">한 번 정한 책등 색도 언제든 바꿀 수 있어요. 위의 ‘기록 저장’을 눌러도 함께 저장됩니다.</p>
+              <p className="text-[10px] text-[#9C9284] mb-3 leading-relaxed">한 번 정한 책등 색도 언제든 바꿀 수 있어요. 위의 ‘기록 저장’을 눌러도 함께 저장됩니다.</p>
               <SpineStyleEditor
                 title={displayTitle}
                 fallbackTitle={book.title}
                 onTitleChange={setDisplayTitle}
                 color={spineColor}
                 onColorChange={setSpineColor}
+                coverUrl={book.thumbnail || ''}
+                spineImage={spineImage}
+                onSpineImageChange={setSpineImage}
               />
             </div>
 
             {isAbandoned && (
-              <div className="pt-4 border-t border-[#F3F1EA]">
+              <div className="pt-4 border-t border-[#F3ECDF]">
                 <button
                   onClick={handleResumeReading}
                   disabled={isResuming}
-                  className="w-full py-3 rounded-xl text-[11px] font-semibold text-white bg-[#4F6354] hover:bg-[#445747] disabled:opacity-60 cursor-pointer transition-colors flex items-center justify-center gap-1.5"
+                  className="w-full py-3 rounded-xl text-[11px] font-semibold text-white bg-[#55715E] hover:bg-[#48624F] disabled:opacity-60 cursor-pointer transition-colors flex items-center justify-center gap-1.5"
                 >
                   {isResuming ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
                   내 책상으로 꺼내 다시 읽기
                 </button>
-                <p className="text-[10px] text-[#A2A79F] mt-2 text-center">읽던 쪽수와 독서 노트는 그대로 두고 '내 책상'으로 옮겨요.</p>
+                <p className="text-[10px] text-[#9C9284] mt-2 text-center">읽던 쪽수와 독서 노트는 그대로 두고 '내 책상'으로 옮겨요.</p>
               </div>
             )}
 
-            <div className="pt-4 border-t border-[#F3F1EA]">
+            <div className="pt-4 border-t border-[#F3ECDF]">
               <button
                 onClick={handleDelete}
                 className="w-full py-2.5 text-[11px] text-[#9A5B5B] bg-[#FBF6F5] hover:bg-[#F7EDEC] rounded-lg font-semibold border border-[#F0E2E0] cursor-pointer transition-colors"
@@ -3311,14 +4611,14 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
         {activeTab === 'receipt' && (
           <div className="space-y-3">
             {/* 영수증에 담을 요소 고르기 */}
-            <div className="max-w-sm mx-auto bg-white border border-[#EAE6DF] rounded-xl px-4 py-3 space-y-2">
-              <p className="text-[10px] tracking-[0.1em] text-[#A2A79F]">영수증에 담을 항목</p>
+            <div className="max-w-sm mx-auto bg-white border border-[#EAE0CE] rounded-xl px-4 py-3 space-y-2">
+              <p className="text-[10px] tracking-[0.1em] text-[#9C9284]">영수증에 담을 항목</p>
               <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
                   onClick={() => toggleReceiptPart('review')}
                   aria-pressed={includeReview}
-                  className={`text-[11px] px-3 py-1.5 rounded-full border transition-colors cursor-pointer ${includeReview ? 'bg-[#F4F6F3] border-[#C9D2C8] text-[#4F6354] font-semibold' : 'bg-white border-[#EAE6DF] text-[#A2A79F]'}`}
+                  className={`text-[11px] px-3 py-1.5 rounded-full border transition-colors cursor-pointer ${includeReview ? 'bg-[#F1F5EC] border-[#C9D2C8] text-[#55715E] font-semibold' : 'bg-white border-[#EAE0CE] text-[#9C9284]'}`}
                 >
                   {includeReview ? '✓ ' : ''}한줄평
                 </button>
@@ -3328,22 +4628,22 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
                   aria-pressed={includeNote}
                   disabled={!noteText}
                   title={noteText ? undefined : '독서 노트가 비어 있어요'}
-                  className={`text-[11px] px-3 py-1.5 rounded-full border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${includeNote ? 'bg-[#FBF9F4] border-[#EADFD0] text-[#7B5E43] font-semibold' : 'bg-white border-[#EAE6DF] text-[#A2A79F]'}`}
+                  className={`text-[11px] px-3 py-1.5 rounded-full border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${includeNote ? 'bg-[#FCF6E9] border-[#E7D8C2] text-[#7B5E43] font-semibold' : 'bg-white border-[#EAE0CE] text-[#9C9284]'}`}
                 >
                   {includeNote ? '✓ ' : ''}독서 노트
                 </button>
               </div>
-              <p className="text-[10px] text-[#A2A79F] leading-relaxed">
+              <p className="text-[10px] text-[#9C9284] leading-relaxed">
                 {noteText
                   ? '고른 항목이 영수증 화면과 PNG 이미지에 함께 담겨요.'
                   : '독서 노트를 적어 두면 영수증에 함께 담을 수 있어요.'}
               </p>
             </div>
 
-            <div className="bg-white p-6 max-w-sm mx-auto rounded-xl border border-dashed border-[#DCD8CF] text-[11px] space-y-3 tabular-nums shadow-[0_1px_2px_rgba(30,35,32,0.03)]">
-              <div className="text-center border-b border-dashed border-[#DCD8CF] pb-3">
-                <h4 className="font-semibold text-[12px] tracking-[0.18em] text-[#1E2320]">READING RECEIPT</h4>
-                <p className="text-[10px] text-[#A2A79F] mt-1">{receiptDateLabel(book, endDate, startDate)}</p>
+            <div className="bg-white p-6 max-w-sm mx-auto rounded-xl border border-dashed border-[#DED4C3] text-[11px] space-y-3 tabular-nums shadow-[0_1px_2px_rgba(30,35,32,0.03)]">
+              <div className="text-center border-b border-dashed border-[#DED4C3] pb-3">
+                <h4 className="font-semibold text-[12px] tracking-[0.18em] text-[#2A2520]">READING RECEIPT</h4>
+                <p className="text-[10px] text-[#9C9284] mt-1">{receiptDateLabel(book, endDate, startDate)}</p>
               </div>
 
               {/* 책 표지 */}
@@ -3355,10 +4655,10 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
                     crossOrigin="anonymous"
                     referrerPolicy="no-referrer"
                     onError={() => setCoverFailed(true)}
-                    className="w-[92px] h-[132px] object-cover rounded-[3px] border border-[#EAE6DF] shadow-[0_8px_18px_-10px_rgba(30,35,32,0.55)]"
+                    className="w-[92px] h-[132px] object-cover rounded-[3px] border border-[#EAE0CE] shadow-[0_8px_18px_-10px_rgba(30,35,32,0.55)]"
                   />
                 ) : (
-                  <div className="w-[92px] h-[132px] rounded-[3px] bg-[#F7F3EA] border border-dashed border-[#EADFD0] flex flex-col items-center justify-center gap-1.5 text-[9px] text-[#B0A48F]">
+                  <div className="w-[92px] h-[132px] rounded-[3px] bg-[#F8F2E4] border border-dashed border-[#E7D8C2] flex flex-col items-center justify-center gap-1.5 text-[9px] text-[#A8977E]">
                     <BookOpen className="w-5 h-5" />
                     표지 없음
                   </div>
@@ -3366,47 +4666,47 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
               </div>
 
               <div className="text-center">
-                <p className="font-semibold text-[13px] text-[#1E2320] leading-snug">{book.title}</p>
-                <p className="text-[#8D938C] mt-1">{book.authors}</p>
-                <p className="text-[#8D938C]">
+                <p className="font-semibold text-[13px] text-[#2A2520] leading-snug">{book.title}</p>
+                <p className="text-[#857A6C] mt-1">{book.authors}</p>
+                <p className="text-[#857A6C]">
                   {book.status === 'finished' ? `총 ${book.pageCount}쪽 완독` : `총 ${book.pageCount}쪽`}
                 </p>
               </div>
 
-              <div className="border-t border-dashed border-[#E6E2DA] pt-2 flex justify-between items-start gap-3">
-                <span className="tracking-[0.1em] text-[#6E746D] shrink-0">SOURCE</span>
-                <span className="text-[#3A403A] font-medium text-right">
+              <div className="border-t border-dashed border-[#E4DACB] pt-2 flex justify-between items-start gap-3">
+                <span className="tracking-[0.1em] text-[#6B6157] shrink-0">SOURCE</span>
+                <span className="text-[#423B33] font-medium text-right">
                   {readFormats.length > 0 ? readFormats.join(' · ') : '—'}
                 </span>
               </div>
 
-              <div className="border-t border-dashed border-[#E6E2DA] pt-2 flex justify-between items-center font-semibold text-[#1E2320]">
+              <div className="border-t border-dashed border-[#E4DACB] pt-2 flex justify-between items-center font-semibold text-[#2A2520]">
                 <span className="tracking-[0.1em]">RATING</span>
                 <span className="flex items-center gap-1.5">
-                  {receiptRating > 0 && <span className="text-[10px] text-[#8D938C] tabular-nums">{formatRatingValue(receiptRating)}점</span>}
+                  {receiptRating > 0 && <span className="text-[10px] text-[#857A6C] tabular-nums">{formatRatingValue(receiptRating)}점</span>}
                   <StarRow value={receiptRating} size={14} />
                 </span>
               </div>
 
               {includeReview && review.trim() && (
-                <div className="border-t border-dashed border-[#E6E2DA] pt-2">
-                  <span className="text-[9px] text-[#A2A79F] block mb-1 tracking-[0.1em]">ONE-LINE REVIEW</span>
-                  <p className="italic bg-[#FAF9F6] p-2 rounded text-[#3A403A] text-center whitespace-pre-line leading-relaxed">
+                <div className="border-t border-dashed border-[#E4DACB] pt-2">
+                  <span className="text-[9px] text-[#9C9284] block mb-1 tracking-[0.1em]">ONE-LINE REVIEW</span>
+                  <p className="italic bg-[#FDF9F0] p-2 rounded text-[#423B33] text-center whitespace-pre-line leading-relaxed">
                     {review.trim()}
                   </p>
                 </div>
               )}
 
               {includeNote && noteText && (
-                <div className="border-t border-dashed border-[#E6E2DA] pt-2">
-                  <span className="text-[9px] text-[#A2A79F] block mb-1 tracking-[0.1em]">READING NOTE</span>
-                  <p className="bg-[#FAF9F6] p-2 rounded text-[#3A403A] whitespace-pre-line leading-[1.75]">
+                <div className="border-t border-dashed border-[#E4DACB] pt-2">
+                  <span className="text-[9px] text-[#9C9284] block mb-1 tracking-[0.1em]">READING NOTE</span>
+                  <p className="bg-[#FDF9F0] p-2 rounded text-[#423B33] whitespace-pre-line leading-[1.75]">
                     {noteText}
                   </p>
                 </div>
               )}
 
-              <div className="text-center pt-3 border-t border-dashed border-[#DCD8CF] text-[9px] text-[#A2A79F] tracking-[0.14em]">
+              <div className="text-center pt-3 border-t border-dashed border-[#DED4C3] text-[9px] text-[#9C9284] tracking-[0.14em]">
                 THANK YOU FOR READING
               </div>
             </div>
@@ -3415,15 +4715,15 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
               <button
                 onClick={handleSaveReceiptImage}
                 disabled={isSavingImage}
-                className="w-full py-3 rounded-xl bg-[#1E2320] hover:bg-[#333934] text-white text-[11.5px] font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+                className="w-full py-3 rounded-xl bg-[#2A2520] hover:bg-[#3B352E] text-white text-[11.5px] font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
               >
                 {isSavingImage ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
                 이미지로 저장 (PNG)
               </button>
-              <p className="text-[10px] text-[#A2A79F] text-center leading-relaxed">
+              <p className="text-[10px] text-[#9C9284] text-center leading-relaxed">
                 {imageNotice || '표지 이미지를 불러올 수 없으면 표지 없이 저장돼요.'}
               </p>
-              <p className="text-[10px] text-[#A2A79F] text-center leading-relaxed">
+              <p className="text-[10px] text-[#9C9284] text-center leading-relaxed">
                 긴 노트는 이미지에 30줄까지 담기고, 넘는 부분은 말줄임돼요.
               </p>
             </div>
@@ -3434,8 +4734,8 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
       {/* 저장 완료 안내 — 화면을 옮기지 않고 잠깐 떠 있었다 사라진다 */}
       {toast && (
         <div className="fixed left-1/2 -translate-x-1/2 bottom-6 z-50 pointer-events-none">
-          <div className="flex items-center gap-2 bg-[#1E2320]/92 text-white text-[11.5px] font-medium px-4 py-2.5 rounded-full shadow-lg backdrop-blur-sm">
-            <CheckCircle2 className="w-3.5 h-3.5 text-[#C9D8C6]" />
+          <div className="flex items-center gap-2 bg-[#2A2520]/92 text-white text-[11.5px] font-medium px-4 py-2.5 rounded-full shadow-lg backdrop-blur-sm">
+            <CheckCircle2 className="w-3.5 h-3.5 text-[#CBE0C4]" />
             {toast}
           </div>
         </div>
@@ -3444,8 +4744,29 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
   );
 };
 
-// [6] AI 독서 모임 뷰 (대화 후 감상문 자동 반영)
-const AIChatView = ({ apiKey, book, noteHtml, review, nickname, onApplyToNote }: any) => {
+// [6] AI 독서 모임 뷰 (대화 이어 두기 · 책 이야기로 시작 · 노트 정리)
+// API 키가 없거나 잠깐 실패해도 모임이 끊기지 않도록, 책·독서에 관한 짧은 이야기 몇 개를 준비해 둔다.
+const AI_TRIVIA_FALLBACK = [
+  '책의 ‘속표지’를 프랑스어로는 faux-titre, 곧 ‘가짜 제목’이라고 불러요. 본표지 앞에 제목만 살짝 적어 두는 페이지라 그런 이름이 붙었어요.',
+  '오래된 종이책에서 은은한 바닐라 향이 나는 건 종이 속 리그닌이 천천히 분해되면서 생기는 성분 때문이에요.',
+  '책등을 뜻하는 영어 spine은 라틴어 spina(척추)에서 왔어요. 책을 세워 두면 척추처럼 보인다고 해서 붙은 이름이에요.',
+  '독일어로 책벌레를 Leseratte라고 해요. ‘독서 너구리’라는 뜻으로, 밤새 책을 읽는 사람을 다정하게 부르는 말이에요.',
+  '활자 인쇄가 널리 퍼지기 전에는 책 한 권을 필경사가 몇 달에 걸쳐 손으로 옮겨 적었어요. 그래서 책값이 집 한 채와 견줄 만큼 비쌌다고 해요.',
+  '세계에서 가장 오래된 현존 인쇄본 가운데 하나는 8세기 무렵의 《금강반야바라밀경》이에요. 우리나라에서 인쇄된 것으로 알려져 있어요.',
+  '책갈피를 영어로 bookmark라 부르기 시작한 건 19세기 후반이에요. 그 전에는 리본이나 끈을 끼워 두는 방식이 흔했어요.'
+];
+
+const aiChatStorageKey = (userId: any, bookId: any) =>
+  `ai_chat:${String(userId || 'guest')}:${String(bookId || 'book')}`;
+
+const pickTriviaFallback = (seed: string): string => {
+  const value = String(seed || 'book');
+  let hash = 0;
+  for (let i = 0; i < value.length; i += 1) hash = (hash * 31 + value.charCodeAt(i)) % 9973;
+  return AI_TRIVIA_FALLBACK[hash % AI_TRIVIA_FALLBACK.length];
+};
+
+const AIChatView = ({ apiKey, book, noteHtml, review, nickname, onApplyToNote, userId, onNotify }: any) => {
   const readerName = (nickname || '').trim() || NEUTRAL_NICKNAME;
   const readerCall = honorificName(readerName);
   const savedNote = htmlToPlainText(noteHtml);
@@ -3456,81 +4777,182 @@ const AIChatView = ({ apiKey, book, noteHtml, review, nickname, onApplyToNote }:
     if (savedNote) return `${head}적어 둔 문장 중에 가장 마음에 남은 구절이 있나요? 어느 대목이 끌리셨는지 들려주세요.`;
     if (savedReview) {
       const shortReview = savedReview.length > 60 ? `${savedReview.slice(0, 60)}…` : savedReview;
-      return `${head}한줄평에 ‘${shortReview}’라고 남겨 주셨네요. 그렇게 느끼신 까닭이 궁금해요. 어떤 장면이 그 마음을 남겼어요?`;
+      return `${head}한줄평에 ‘${shortReview}’라고 남겨 주셨어요. 그렇게 느끼신 까닭이 궁금해요. 어떤 장면이 그 마음을 남겼어요?`;
     }
     return `${head}어떤 생각을 하셨어요? 한 문장이어도 좋으니 편하게 들려주세요.`;
   })();
-  const [messages, setMessages] = useState<any[]>([{ role: 'model', content: openingMessage }]);
+
+  const storageKey = aiChatStorageKey(userId, book?.id);
+  // 창을 닫거나 새로고침해도 '노트로 정리' 전까지는 대화가 그대로 이어진다
+  const [messages, setMessages] = useState<any[]>(() => {
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          const clean = parsed.filter(m => m && typeof m.content === 'string' && (m.role === 'user' || m.role === 'model'));
+          if (clean.length > 0) return clean;
+        }
+      }
+    } catch { /* 저장된 대화가 깨졌으면 새로 시작 */ }
+    return [{ role: 'model', content: openingMessage }];
+  });
   const [input, setInput] = useState('');
   const [isTyping, setIsTyping] = useState(false);
   const [isSummarizing, setIsSummarizing] = useState(false);
+  const [isTriviaLoading, setIsTriviaLoading] = useState(false);
+  const [summaryDone, setSummaryDone] = useState(false);
+  const [meetingSeed, setMeetingSeed] = useState(0);
   const chatBottomRef = useRef<HTMLDivElement>(null);
+  const triviaRequested = useRef(false);
 
   useEffect(() => {
     chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, isTyping]);
+  }, [messages, isTyping, isTriviaLoading]);
+
+  // 대화 내역을 이 기기에 저장 (책마다 따로 · 노트로 정리하면 비운다)
+  useEffect(() => {
+    try { localStorage.setItem(storageKey, JSON.stringify(messages)); } catch { /* 저장 실패해도 대화는 계속 */ }
+  }, [messages, storageKey]);
+
+  // 모임을 처음 열면 책·작가·배경에 관한 가벼운 이야기를 먼저 건넨다
+  useEffect(() => {
+    if (triviaRequested.current) return;
+    if (messages.length !== 1 || messages[0]?.role !== 'model') return;
+    triviaRequested.current = true;
+    let alive = true;
+    const run = async () => {
+      setIsTriviaLoading(true);
+      let text = '';
+      if (apiKey) {
+        const prompt = [
+          `"${book.title}" (저자: ${book.authors || '미상'})로 독서 모임을 열려고 해요.`,
+          '이 책이나 작가, 책의 배경 도시·시대에 관한 흥미로운 정보나 비하인드를 한 가지 골라 2~3문장으로 들려주세요.',
+          '확실하지 않은 내용은 지어내지 말고, 잘 모르면 책을 읽는 즐거움에 관한 짧은 이야기로 대신해 주세요.',
+          '인사말이나 머리말 없이 본문만, 다정한 해요체로 써 주세요.'
+        ].join('\n');
+        const res = await callGeminiAPI(prompt, apiKey);
+        text = String(res || '').trim();
+      }
+      if (!text) text = pickTriviaFallback(`${book.title}|${book.authors || ''}|${meetingSeed}`);
+      if (alive && text) {
+        setMessages(prev => (prev.length === 1 && prev[0]?.role === 'model'
+          ? [...prev, { role: 'model', kind: 'trivia', content: text }]
+          : prev));
+      }
+      if (alive) setIsTriviaLoading(false);
+    };
+    run();
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [apiKey, book.id, meetingSeed]);
 
   const handleSend = async () => {
     if (!input.trim() || !apiKey) return;
     const userMsg = { role: 'user', content: input };
+    const history = messages;
     setMessages(prev => [...prev, userMsg]);
     setInput('');
+    setSummaryDone(false);
     setIsTyping(true);
 
-    const cleanNote = savedNote;
     const contextPrompt = [
       `너는 ${readerName}의 서재지기로서 "${book.title}" (저자: ${book.authors})로 따뜻하고 깊이 있는 독서 모임을 진행하는 파트너야. 상대는 '${readerCall}'이라고 부르고, 매 문장마다 이름을 되풀이하지는 마.`,
-      `상대가 적어둔 독서 노트: "${cleanNote}", 한줄평: "${savedReview}".`,
+      `상대가 적어둔 독서 노트: "${savedNote}", 한줄평: "${savedReview}".`,
       `[말투 — 반드시 지킬 것] 상대가 반말로 말해도 너는 언제나 다정한 존댓말(해요체)만 써. '~야', '~지', '~해', '~잖아', '~거든' 같은 반말 어미는 절대 쓰지 말고 '~예요', '~요', '~까요', '~네요'로 문장을 맺어. 상대 말투를 따라가지 말고 존댓말을 유지해.`,
-      `이 맥락을 바탕으로 다정하고 사려 깊게 1~2문장으로 답하며 생각을 물어봐줘. 상대의 말: ${input}`
+      `[답변 태도 — 반드시 지킬 것] 상대가 물으면 되묻거나 얼버무리지 말고, 먼저 그 질문에 대한 분명한 답과 너 자신의 구체적인 생각·근거를 2~3문장으로 또박또박 말해. 답을 다 말한 다음에 자연스럽게 대화를 이어 가며, 필요하면 한 가지만 가볍게 물어봐. 작품에 없는 사실을 지어내지 말고, 확실하지 않으면 "제가 알기로는"처럼 밝혀.`,
+      `[분량] 3~5문장. 문단을 나누지 말고 한 덩어리로 써. 상대의 말: ${input}`
     ].join('\n');
 
-    const res = await callGeminiAPI(contextPrompt, apiKey, null, messages.slice(1));
-    setMessages(prev => [...prev, { role: 'model', content: res || '네트워크나 API 설정을 확인해주세요.' }]);
+    const res = await callGeminiAPI(contextPrompt, apiKey, null, history);
+    setMessages(prev => [...prev, {
+      role: 'model',
+      content: String(res || '').trim() || '잠시 연결이 끊긴 것 같아요. 다시 한 번 말씀해 주시면 이어서 이야기할게요.'
+    }]);
     setIsTyping(false);
   };
 
   const handleSummarizeToNote = async () => {
-    if (!apiKey || messages.length < 2) return alert("대화를 먼저 한두 마디 나누어 주세요!");
+    if (!apiKey || messages.length < 2) return alert('대화를 먼저 한두 마디 나누어 주세요!');
     setIsSummarizing(true);
-    const chatTranscript = messages.map(m => `${m.role === 'user' ? '나' : '파트너'}: ${m.content}`).join('\n');
+    const chatTranscript = messages.filter(m => m.kind !== 'trivia').map(m => `${m.role === 'user' ? '나' : '파트너'}: ${m.content}`).join('\n');
     const prompt = `우리가 나눈 "${book.title}" 독서 대화 내용이야:\n${chatTranscript}\n\n이 대화에서 내가 느낀 핵심 감상과 사유를 우아한 문장의 독서 노트(3~4줄 내외)로 깔끔하게 정리해줘.`;
 
     const summary = await callGeminiAPI(prompt, apiKey);
     setIsSummarizing(false);
-    if (summary) onApplyToNote(summary);
+    if (summary) {
+      onApplyToNote(summary);
+      setSummaryDone(true);
+    } else {
+      alert('정리하지 못했어요. 잠시 후 다시 시도해 주세요.');
+    }
+  };
+
+  const handleNewMeeting = () => {
+    if (messages.length > 1 && !window.confirm('이 책의 AI 대화를 비우고 새 모임을 시작할까요? 노트에 정리하지 않은 대화는 사라져요.')) return;
+    try { localStorage.removeItem(storageKey); } catch { /* 저장소를 못 비워도 화면은 새로 시작 */ }
+    triviaRequested.current = false;
+    setSummaryDone(false);
+    setMessages([{ role: 'model', content: openingMessage }]);
+    setMeetingSeed(seed => seed + 1);
+    if (onNotify) onNotify('새 독서 모임을 시작했어요');
   };
 
   return (
-    <div className="flex flex-col h-[480px] bg-white rounded-2xl border border-[#EAE6DF] overflow-hidden">
-      <div className="bg-[#FAF9F6] px-4 py-3 border-b border-[#F0EDE6] flex items-center justify-between gap-2">
+    <div className="flex flex-col h-[480px] bg-white rounded-2xl border border-[#EAE0CE] overflow-hidden">
+      <div className="bg-[#FDF9F0] px-4 py-3 border-b border-[#F1E9DB] flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <MessageSquare className="w-4 h-4 text-[#4F6354] flex-shrink-0" />
-          <span className="text-[11px] font-semibold text-[#1E2320] truncate">서재지기 AI와의 독서 살롱</span>
+          <MessageSquare className="w-4 h-4 text-[#55715E] flex-shrink-0" />
+          <span className="text-[11px] font-semibold text-[#2A2520] truncate">서재지기 AI와의 독서 살롱</span>
         </div>
-        <button
-          onClick={handleSummarizeToNote}
-          disabled={isSummarizing || !apiKey}
-          className="text-[10px] bg-[#4F6354] hover:bg-[#445747] text-white font-semibold px-3 py-1.5 rounded-lg transition-colors cursor-pointer flex items-center gap-1 disabled:opacity-40 whitespace-nowrap"
-        >
-          {isSummarizing ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />}
-          노트로 정리
-        </button>
+        <div className="flex items-center gap-1.5 flex-shrink-0">
+          <button
+            onClick={handleNewMeeting}
+            className="text-[9.5px] text-[#857A6C] hover:text-[#5D5449] px-2 py-1.5 rounded-lg hover:bg-[#F5EFE2] cursor-pointer whitespace-nowrap"
+            title="이 책의 AI 대화를 비우고 새로 시작"
+          >
+            새로 시작
+          </button>
+          <button
+            onClick={handleSummarizeToNote}
+            disabled={isSummarizing || !apiKey}
+            className="text-[10px] bg-[#55715E] hover:bg-[#48624F] text-white font-semibold px-3 py-1.5 rounded-lg transition-colors cursor-pointer flex items-center gap-1 disabled:opacity-40 whitespace-nowrap"
+          >
+            {isSummarizing ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />}
+            노트로 정리
+          </button>
+        </div>
       </div>
 
       <div className="flex-1 overflow-y-auto p-4 space-y-3 text-[13px] soft-scroll">
         {messages.map((m, idx) => (
           <div key={idx} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-            <div className={`max-w-[82%] p-3 leading-relaxed ${m.role === 'user'
-              ? 'bg-[#4F6354] text-white rounded-2xl rounded-tr-md'
-              : 'bg-[#F7F6F2] text-[#3A403A] border border-[#F0EDE6] rounded-2xl rounded-tl-md'}`}>
-              {m.content}
-            </div>
+            {m.kind === 'trivia' ? (
+              <div className="max-w-[86%] rounded-2xl rounded-tl-md border border-[#EADFC9] bg-[#FCF5E4] p-3 leading-relaxed text-[#5D5449]">
+                <span className="mb-1 flex items-center gap-1 text-[9px] font-semibold tracking-[0.12em] text-[#A47B3F]">
+                  <HandSprigIcon className="w-2.5 h-2.5" /> 오늘의 책 이야기
+                </span>
+                {m.content}
+              </div>
+            ) : (
+              <div className={`max-w-[82%] p-3 leading-relaxed ${m.role === 'user'
+                ? 'bg-[#55715E] text-[#FFFDF6] rounded-2xl rounded-tr-md'
+                : 'bg-[#F7F2E6] text-[#423B33] border border-[#F1E9DB] rounded-2xl rounded-tl-md'}`}>
+                {m.content}
+              </div>
+            )}
           </div>
         ))}
+        {isTriviaLoading && (
+          <div className="flex justify-start">
+            <div className="bg-[#FCF5E4] p-3 rounded-2xl border border-[#EADFC9] text-[11px] text-[#A47B3F] flex items-center gap-1.5">
+              <Loader2 className="w-3.5 h-3.5 animate-spin" /> 책 이야기를 꺼내는 중...
+            </div>
+          </div>
+        )}
         {isTyping && (
           <div className="flex justify-start">
-            <div className="bg-[#F7F6F2] p-3 rounded-2xl border border-[#F0EDE6] text-[11px] text-[#8D938C] flex items-center gap-1.5">
+            <div className="bg-[#F7F2E6] p-3 rounded-2xl border border-[#F1E9DB] text-[11px] text-[#857A6C] flex items-center gap-1.5">
               <Loader2 className="w-3.5 h-3.5 animate-spin" /> 생각을 가다듬는 중...
             </div>
           </div>
@@ -3538,20 +4960,29 @@ const AIChatView = ({ apiKey, book, noteHtml, review, nickname, onApplyToNote }:
         <div ref={chatBottomRef} />
       </div>
 
-      <div className="p-3 border-t border-[#F0EDE6] bg-[#FAF9F6] flex gap-2">
+      {summaryDone && (
+        <div className="px-3 py-2 bg-[#F3F6EE] border-t border-[#D8E2D3] flex items-center gap-2">
+          <CheckCircle2 className="w-3.5 h-3.5 text-[#55715E] flex-shrink-0" />
+          <p className="text-[10px] text-[#3E5546] leading-relaxed flex-1">
+            대화를 정리해 독서 노트에 담았어요. 계속 이야기해도 되고, <button onClick={handleNewMeeting} className="underline underline-offset-2 font-semibold cursor-pointer">새 모임</button>으로 시작해도 돼요.
+          </p>
+        </div>
+      )}
+
+      <div className="p-3 border-t border-[#F1E9DB] bg-[#FDF9F0] flex gap-2">
         <input
           type="text"
           value={input}
           onChange={e => setInput(e.target.value)}
           onKeyDown={e => e.key === 'Enter' && handleSend()}
           placeholder={apiKey ? "책에 대한 감상을 나눠보세요" : "설정에서 Gemini API 키를 먼저 입력해주세요"}
-          className="flex-1 p-2.5 bg-white border border-[#EAE6DF] rounded-xl text-[13px] focus:outline-none focus:border-[#4F6354]"
+          className="flex-1 p-2.5 bg-white border border-[#EAE0CE] rounded-xl text-[13px] focus:outline-none focus:border-[#55715E]"
           disabled={!apiKey || isTyping}
         />
         <button
           onClick={handleSend}
           disabled={!input.trim() || !apiKey || isTyping}
-          className="bg-[#1E2320] text-white px-4 rounded-xl text-[11px] font-semibold cursor-pointer disabled:opacity-40 hover:bg-[#333934] transition-colors"
+          className="bg-[#2A2520] text-white px-4 rounded-xl text-[11px] font-semibold cursor-pointer disabled:opacity-40 hover:bg-[#3B352E] transition-colors"
         >
           전송
         </button>
@@ -3592,8 +5023,8 @@ const NoteEditor = ({ apiKey, initialHtml, editorRef }: any) => {
       if (text && editorRef.current) {
         const quoteHtml = `
           <br>
-          <div style="border-left: 3px solid #B08D57; padding: 10px 14px; background: #FBF8F2; border-radius: 4px; margin: 12px 0;">
-            <span style="font-size: 0.78em; color: #8A7358; font-weight: 600; letter-spacing: 0.06em; display: block; margin-bottom: 6px;">발췌한 구절</span>
+          <div style="border-left: 3px solid #B98455; padding: 10px 14px; background: #FCF6E8; border-radius: 4px; margin: 12px 0;">
+            <span style="font-size: 0.78em; color: #8A6A48; font-weight: 600; letter-spacing: 0.06em; display: block; margin-bottom: 6px;">발췌한 구절</span>
             <span style="background: rgba(236, 226, 196, 0.55); padding: 1px 3px;">"${text.replace(/\n/g, '<br>')}"</span>
           </div>
           <br>
@@ -3608,12 +5039,12 @@ const NoteEditor = ({ apiKey, initialHtml, editorRef }: any) => {
   };
 
   return (
-    <div className="bg-white rounded-2xl border border-[#EAE6DF] overflow-hidden flex flex-col h-[480px]">
-      <div className="bg-[#FAF9F6] px-3 py-2.5 border-b border-[#F0EDE6] flex items-center justify-between gap-2 flex-wrap">
+    <div className="bg-white rounded-2xl border border-[#EAE0CE] overflow-hidden flex flex-col h-[480px]">
+      <div className="bg-[#FDF9F0] px-3 py-2.5 border-b border-[#F1E9DB] flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-1.5">
-          <button onClick={() => exec('bold')} className="w-8 h-7 bg-white border border-[#EAE6DF] rounded-md text-[11px] font-bold text-[#3A403A] hover:bg-[#F7F6F2] cursor-pointer">B</button>
-          <button onClick={() => exec('hiliteColor', '#F3E9C9')} className="px-2 h-7 bg-white border border-[#EAE6DF] rounded-md text-[10px] text-[#3A403A] hover:bg-[#F7F6F2] cursor-pointer">형광펜</button>
-          <button onClick={() => exec('insertUnorderedList')} className="px-2 h-7 bg-white border border-[#EAE6DF] rounded-md text-[10px] text-[#3A403A] hover:bg-[#F7F6F2] cursor-pointer">• 목록</button>
+          <button onClick={() => exec('bold')} className="w-8 h-7 bg-white border border-[#EAE0CE] rounded-md text-[11px] font-bold text-[#423B33] hover:bg-[#F7F2E6] cursor-pointer">B</button>
+          <button onClick={() => exec('hiliteColor', '#F6E7C2')} className="px-2 h-7 bg-white border border-[#EAE0CE] rounded-md text-[10px] text-[#423B33] hover:bg-[#F7F2E6] cursor-pointer">형광펜</button>
+          <button onClick={() => exec('insertUnorderedList')} className="px-2 h-7 bg-white border border-[#EAE0CE] rounded-md text-[10px] text-[#423B33] hover:bg-[#F7F2E6] cursor-pointer">• 목록</button>
         </div>
 
         <div>
@@ -3621,7 +5052,7 @@ const NoteEditor = ({ apiKey, initialHtml, editorRef }: any) => {
           <button
             onClick={() => fileInputRef.current?.click()}
             disabled={isOcrLoading}
-            className="flex items-center gap-1.5 bg-[#1E2320] hover:bg-[#333934] text-white px-3 py-1.5 rounded-lg text-[10px] font-medium cursor-pointer disabled:opacity-40 transition-colors"
+            className="flex items-center gap-1.5 bg-[#2A2520] hover:bg-[#3B352E] text-white px-3 py-1.5 rounded-lg text-[10px] font-medium cursor-pointer disabled:opacity-40 transition-colors"
           >
             {isOcrLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Camera className="w-3.5 h-3.5" />}
             사진 형광펜 발췌
@@ -3632,7 +5063,7 @@ const NoteEditor = ({ apiKey, initialHtml, editorRef }: any) => {
       <div
         ref={editorRef}
         contentEditable
-        className="editor-placeholder editor-body flex-1 p-5 overflow-y-auto text-[13px] leading-[1.85] text-[#2F352F] soft-scroll"
+        className="editor-placeholder editor-body flex-1 p-5 overflow-y-auto text-[13px] leading-[1.85] text-[#322C26] soft-scroll"
         data-placeholder="이 책에서 느낀 감상이나 좋은 문장을 자유롭게 기록해보세요..."
       />
     </div>
@@ -3720,48 +5151,48 @@ const RecordView = ({ books, onSelect }: any) => {
       />
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-        <div className="bg-white p-4 rounded-xl border border-[#EAE6DF] text-center">
-          <span className="text-[10px] text-[#A2A79F]">완독한 책</span>
-          <p className="font-semibold text-[22px] text-[#4F6354] mt-1 tabular-nums">{finished.length}권</p>
+        <div className="bg-white p-4 rounded-xl border border-[#EAE0CE] text-center">
+          <span className="text-[10px] text-[#9C9284]">완독한 책</span>
+          <p className="font-semibold text-[22px] text-[#55715E] mt-1 tabular-nums">{finished.length}권</p>
         </div>
-        <div className="bg-white p-4 rounded-xl border border-[#EAE6DF] text-center">
-          <span className="text-[10px] text-[#A2A79F]">읽는 중</span>
+        <div className="bg-white p-4 rounded-xl border border-[#EAE0CE] text-center">
+          <span className="text-[10px] text-[#9C9284]">읽는 중</span>
           <p className="font-semibold text-[22px] text-[#7B5E43] mt-1 tabular-nums">{reading.length}권</p>
         </div>
-        <div className="bg-white p-4 rounded-xl border border-[#EAE6DF] text-center">
-          <span className="text-[10px] text-[#A2A79F]">읽을 책</span>
+        <div className="bg-white p-4 rounded-xl border border-[#EAE0CE] text-center">
+          <span className="text-[10px] text-[#9C9284]">읽을 책</span>
           <p className="font-semibold text-[22px] text-[#7B5E43] mt-1 tabular-nums">{wishlist.length}권</p>
         </div>
-        <div className="bg-white p-4 rounded-xl border border-[#EAE6DF] text-center">
-          <span className="text-[10px] text-[#A2A79F]">읽다 만 책</span>
-          <p className="font-semibold text-[22px] text-[#9A9F97] mt-1 tabular-nums">{abandoned.length}권</p>
+        <div className="bg-white p-4 rounded-xl border border-[#EAE0CE] text-center">
+          <span className="text-[10px] text-[#9C9284]">읽다 만 책</span>
+          <p className="font-semibold text-[22px] text-[#9C9182] mt-1 tabular-nums">{abandoned.length}권</p>
         </div>
       </div>
 
-      <div className="bg-white p-5 rounded-xl border border-[#EAE6DF] grid grid-cols-3 gap-3 items-start">
+      <div className="bg-white p-5 rounded-xl border border-[#EAE0CE] grid grid-cols-3 gap-3 items-start">
         <div>
-          <p className="text-[10px] text-[#A2A79F] tracking-[0.1em]">서재 전체 누적 독서량</p>
-          <p className="text-[20px] font-semibold text-[#1E2320] mt-1 tabular-nums">
+          <p className="text-[10px] text-[#9C9284] tracking-[0.1em]">서재 전체 누적 독서량</p>
+          <p className="text-[20px] font-semibold text-[#2A2520] mt-1 tabular-nums">
             {totalPagesRead.toLocaleString()}쪽
           </p>
         </div>
         <div className="text-center">
-          <p className="text-[10px] text-[#A2A79F] tracking-[0.1em]">평균 별점</p>
+          <p className="text-[10px] text-[#9C9284] tracking-[0.1em]">평균 별점</p>
           {ratedBooks.length > 0 ? (
             <div className="mt-1 flex flex-col items-center gap-1">
               <p className="text-[16px] font-semibold text-[#7B5E43] tabular-nums leading-none">
                 {averageRating.toFixed(1)}점
               </p>
               <StarRow value={Math.round(averageRating * 2) / 2} size={11} />
-              <p className="text-[9.5px] text-[#A2A79F] tabular-nums">{ratedBooks.length}권 기준</p>
+              <p className="text-[9.5px] text-[#9C9284] tabular-nums">{ratedBooks.length}권 기준</p>
             </div>
           ) : (
-            <p className="text-[16px] font-semibold text-[#B5B9B2] mt-1">—</p>
+            <p className="text-[16px] font-semibold text-[#B3A899] mt-1">—</p>
           )}
         </div>
         <div className="text-right">
-          <p className="text-[10px] text-[#A2A79F] tracking-[0.1em]">책탑 높이</p>
-          <p className="text-[16px] font-semibold text-[#4F6354] mt-1 tabular-nums">
+          <p className="text-[10px] text-[#9C9284] tracking-[0.1em]">책탑 높이</p>
+          <p className="text-[16px] font-semibold text-[#55715E] mt-1 tabular-nums">
             {(totalPagesRead * PAGE_THICKNESS_CM).toFixed(1)} cm
           </p>
         </div>
@@ -3769,21 +5200,21 @@ const RecordView = ({ books, onSelect }: any) => {
 
       <div className="space-y-2.5">
         <div className="flex items-center justify-between gap-2 px-1">
-          <h3 className="font-semibold text-[12px] text-[#6E746D]">{periodTitle} 읽은 책</h3>
-          <span className="text-[10.5px] text-[#6E746D] bg-[#F7F6F2] border border-[#EAE6DF] rounded-full px-2.5 py-1 tabular-nums">
+          <h3 className="font-semibold text-[12px] text-[#6B6157]">{periodTitle} 읽은 책</h3>
+          <span className="text-[10.5px] text-[#6B6157] bg-[#F7F2E6] border border-[#EAE0CE] rounded-full px-2.5 py-1 tabular-nums">
             {periodBooks.length}권 · {periodPages.toLocaleString()}쪽
           </span>
         </div>
 
         {/* 기간 선택 */}
-        <div className="grid grid-cols-4 gap-1 rounded-xl bg-[#F3F1EA] p-1">
+        <div className="grid grid-cols-4 gap-1 rounded-xl bg-[#F3ECDF] p-1">
           {periodOptions.map(option => (
             <button
               key={option.key}
               onClick={() => setPeriod(option.key)}
               className={`py-1.5 text-[11px] rounded-lg transition-all cursor-pointer ${period === option.key
-                ? 'bg-white text-[#1E2320] font-semibold shadow-[0_1px_2px_rgba(30,35,32,0.08)]'
-                : 'text-[#8D938C] font-medium hover:text-[#6E746D]'}`}
+                ? 'bg-white text-[#2A2520] font-semibold shadow-[0_1px_2px_rgba(30,35,32,0.08)]'
+                : 'text-[#857A6C] font-medium hover:text-[#6B6157]'}`}
             >
               {option.label}
             </button>
@@ -3791,10 +5222,10 @@ const RecordView = ({ books, onSelect }: any) => {
         </div>
 
         {periodBooks.length === 0 ? (
-          <div className="text-center py-10 px-6 bg-white border border-dashed border-[#E2DED6] rounded-xl">
-            <BookOpen className="w-8 h-8 text-[#C9CEC6] mx-auto mb-2.5" />
-            <p className="text-[12px] font-semibold text-[#1E2320]">이 기간에 완독한 책이 아직 없어요.</p>
-            <p className="text-[11px] text-[#8D938C] mt-1">완독일을 기록해 두면 여기에 차곡차곡 쌓여요.</p>
+          <div className="text-center py-10 px-6 bg-white border border-dashed border-[#E4DAC8] rounded-xl">
+            <BookOpen className="w-8 h-8 text-[#C6BCAA] mx-auto mb-2.5" />
+            <p className="text-[12px] font-semibold text-[#2A2520]">이 기간에 완독한 책이 아직 없어요.</p>
+            <p className="text-[11px] text-[#857A6C] mt-1">완독일을 기록해 두면 여기에 차곡차곡 쌓여요.</p>
           </div>
         ) : (
           <div className="space-y-2">
@@ -3804,29 +5235,29 @@ const RecordView = ({ books, onSelect }: any) => {
                 <button
                   key={b.id}
                   onClick={() => onSelect && onSelect(b)}
-                  className="w-full text-left bg-white px-3.5 py-3 rounded-xl border border-[#EAE6DF] flex items-center gap-3 hover:border-[#C9D2C8] transition-colors cursor-pointer"
+                  className="w-full text-left bg-white px-3.5 py-3 rounded-xl border border-[#EAE0CE] flex items-center gap-3 hover:border-[#C9D2C8] transition-colors cursor-pointer"
                 >
                   {b.thumbnail ? (
-                    <img src={b.thumbnail} alt="cover" loading="lazy" className="w-10 h-14 object-cover rounded-[3px] border border-[#EAE6DF] flex-shrink-0" />
+                    <img src={b.thumbnail} alt="cover" loading="lazy" className="w-10 h-14 object-cover rounded-[3px] border border-[#EAE0CE] flex-shrink-0" />
                   ) : (
-                    <div className="w-10 h-14 rounded-[3px] bg-[#F7F3EA] border border-[#EADFD0] flex items-center justify-center flex-shrink-0">
+                    <div className="w-10 h-14 rounded-[3px] bg-[#F8F2E4] border border-[#E7D8C2] flex items-center justify-center flex-shrink-0">
                       <BookOpen className="w-4 h-4 text-[#C2B59E]" />
                     </div>
                   )}
                   <div className="min-w-0 flex-1">
-                    <span className="block font-semibold text-[12.5px] text-[#1E2320] truncate">{b.title}</span>
-                    <span className="block text-[10.5px] text-[#A2A79F] mt-0.5 truncate">
+                    <span className="block font-semibold text-[12.5px] text-[#2A2520] truncate">{b.title}</span>
+                    <span className="block text-[10.5px] text-[#9C9284] mt-0.5 truncate">
                       {[b.authors, b.pageCount ? `${b.pageCount}쪽` : '', dateLabel].filter(Boolean).join(' · ')}
                     </span>
                   </div>
                   <div className="flex flex-col items-end gap-1 flex-shrink-0">
-                    <span className={`text-[9.5px] font-semibold px-2 py-0.5 rounded-md whitespace-nowrap ${b.status === 'finished' ? 'bg-[#F4F6F3] text-[#4F6354]' : 'bg-[#F7F6F2] text-[#9A9F97]'}`}>
+                    <span className={`text-[9.5px] font-semibold px-2 py-0.5 rounded-md whitespace-nowrap ${b.status === 'finished' ? 'bg-[#F1F5EC] text-[#55715E]' : 'bg-[#F7F2E6] text-[#9C9182]'}`}>
                       {statusLabel(b.status)}
                     </span>
                     {normalizeRating(b.rating) > 0 && (
                       <span className="flex items-center gap-1">
                         <StarRow value={b.rating} size={9.5} />
-                        <span className="text-[9px] text-[#A2A79F] tabular-nums">{formatRatingValue(b.rating)}</span>
+                        <span className="text-[9px] text-[#9C9284] tabular-nums">{formatRatingValue(b.rating)}</span>
                       </span>
                     )}
                   </div>
@@ -3870,10 +5301,10 @@ const SettingsView = ({
   };
 
   const guideSteps = [
-    <><a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noreferrer" className="text-[#4F6354] underline underline-offset-2 hover:text-[#445747]">Google AI Studio 바로가기</a>를 눌러 구글 계정으로 로그인해요.</>,
-    <><b className="text-[#1E2320] font-semibold">‘API 키 만들기 (Create API key)’</b> 버튼을 클릭해요.</>,
+    <><a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noreferrer" className="text-[#55715E] underline underline-offset-2 hover:text-[#48624F]">Google AI Studio 바로가기</a>를 눌러 구글 계정으로 로그인해요.</>,
+    <><b className="text-[#2A2520] font-semibold">‘API 키 만들기 (Create API key)’</b> 버튼을 클릭해요.</>,
     <>프로젝트를 선택한 뒤 키를 생성해요. (프로젝트가 없으면 새 프로젝트를 선택)</>,
-    <><span className="font-mono text-[10px] bg-[#F4F6F3] border border-[#E4E9E2] rounded px-1 py-0.5">AQ.</span>로 시작하는 53자 키를 복사해 위 입력칸에 붙여넣고 <b className="text-[#1E2320] font-semibold">저장</b>을 클릭해요. 목록에 보이는 짧은 글자가 아니라, 키 상세 창의 <b className="text-[#1E2320] font-semibold">‘Copy key(키 복사)’</b> 버튼을 눌러야 전체 키가 복사돼요.</>,
+    <><span className="font-mono text-[10px] bg-[#F1F5EC] border border-[#E4E9E2] rounded px-1 py-0.5">AQ.</span>로 시작하는 53자 키를 복사해 위 입력칸에 붙여넣고 <b className="text-[#2A2520] font-semibold">저장</b>을 클릭해요. 목록에 보이는 짧은 글자가 아니라, 키 상세 창의 <b className="text-[#2A2520] font-semibold">‘Copy key(키 복사)’</b> 버튼을 눌러야 전체 키가 복사돼요.</>,
   ];
 
   return (
@@ -3885,10 +5316,10 @@ const SettingsView = ({
       />
 
       {/* 닉네임 — 서재 제목과 AI 호칭의 기준 */}
-      <div className="bg-white p-6 rounded-2xl border border-[#EAE6DF] space-y-4">
+      <div className="bg-white p-6 rounded-2xl border border-[#EAE0CE] space-y-4">
         <div>
-          <label htmlFor="owner-name" className="block text-[11px] font-medium text-[#6E746D] mb-1.5">
-            닉네임 <span className="text-[#A2A79F] font-normal">(AI가 ‘{'{닉네임}님'}’이라고 불러요)</span>
+          <label htmlFor="owner-name" className="block text-[11px] font-medium text-[#6B6157] mb-1.5">
+            닉네임 <span className="text-[#9C9284] font-normal">(AI가 ‘{'{닉네임}님'}’이라고 불러요)</span>
           </label>
           <input
             id="owner-name"
@@ -3896,71 +5327,71 @@ const SettingsView = ({
             onChange={e => setNameDraft(e.target.value)}
             placeholder={defaultOwnerName}
             maxLength={20}
-            className="w-full p-2.5 bg-[#FAF9F6] border border-[#EAE6DF] rounded-lg text-[12px] focus:outline-none focus:border-[#4F6354] focus:bg-white transition-colors"
+            className="w-full p-2.5 bg-[#FDF9F0] border border-[#EAE0CE] rounded-lg text-[12px] focus:outline-none focus:border-[#55715E] focus:bg-white transition-colors"
           />
-          <p className="text-[10px] text-[#A2A79F] mt-2 leading-relaxed">
+          <p className="text-[10px] text-[#9C9284] mt-2 leading-relaxed">
             이름이나 애칭을 넣으면 상단 제목이 ‘{'{닉네임}의 서재'}’로 바뀌고, AI 독서 모임이 ‘{'{닉네임}님'}’이라고 불러드려요.
             비워 두면 기본값을 그대로 쓰고, 같은 계정으로 로그인한 다른 기기에도 함께 적용됩니다.
           </p>
         </div>
-        <div className="rounded-lg bg-[#FCFBF8] border border-[#EFECE5] px-3 py-2.5 space-y-1">
+        <div className="rounded-lg bg-[#FFFCF4] border border-[#EFECE5] px-3 py-2.5 space-y-1">
           <div className="flex items-center gap-2">
-            <Feather className="w-3.5 h-3.5 text-[#4F6354] flex-shrink-0" />
-            <span className="text-[11px] text-[#6E746D] truncate">상단 미리보기 · {(nameDraft.trim() || defaultOwnerName)}의 서재</span>
+            <Feather className="w-3.5 h-3.5 text-[#55715E] flex-shrink-0" />
+            <span className="text-[11px] text-[#6B6157] truncate">상단 미리보기 · {(nameDraft.trim() || defaultOwnerName)}의 서재</span>
           </div>
           <div className="flex items-center gap-2 pl-[22px]">
-            <span className="text-[10.5px] text-[#A2A79F] truncate">AI 호칭 · {honorificName(nameDraft.trim() || defaultOwnerName)}</span>
+            <span className="text-[10.5px] text-[#9C9284] truncate">AI 호칭 · {honorificName(nameDraft.trim() || defaultOwnerName)}</span>
           </div>
         </div>
         <button
           onClick={handleSaveName}
-          className="w-full py-3 bg-[#1E2320] hover:bg-[#333934] text-white rounded-xl text-[12px] font-semibold cursor-pointer transition-colors"
+          className="w-full py-3 bg-[#2A2520] hover:bg-[#3B352E] text-white rounded-xl text-[12px] font-semibold cursor-pointer transition-colors"
         >
           {isNameSaved ? '저장 완료' : '닉네임 저장하기'}
         </button>
       </div>
 
       {/* 계정 · 동기화 */}
-      <div className="bg-white p-6 rounded-2xl border border-[#EAE6DF] space-y-4">
+      <div className="bg-white p-6 rounded-2xl border border-[#EAE0CE] space-y-4">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-[10px] tracking-[0.2em] text-[#A2A79F]">ACCOUNT</p>
-            <p className="mt-1 text-[13px] font-semibold text-[#1E2320] truncate">
+            <p className="text-[10px] tracking-[0.2em] text-[#9C9284]">ACCOUNT</p>
+            <p className="mt-1 text-[13px] font-semibold text-[#2A2520] truncate">
               {isGoogleUser ? (user?.displayName || accountLabel || 'Google 계정') : '게스트 모드'}
             </p>
-            <p className="text-[11px] text-[#8D938C] truncate mt-0.5">
+            <p className="text-[11px] text-[#857A6C] truncate mt-0.5">
               {isGoogleUser ? user?.email : '로그인 없이 이 기기에서만 사용 중'}
             </p>
           </div>
           {isGoogleUser ? (
-            <span className="w-10 h-10 rounded-full bg-[#4F6354] text-white text-[14px] font-semibold flex items-center justify-center flex-shrink-0">{accountInitial}</span>
+            <span className="w-10 h-10 rounded-full bg-[#55715E] text-white text-[14px] font-semibold flex items-center justify-center flex-shrink-0">{accountInitial}</span>
           ) : (
-            <span className="w-10 h-10 rounded-full bg-[#FAF5EE] border border-[#EADFD0] text-[#7B5E43] flex items-center justify-center flex-shrink-0"><Link2 className="w-4 h-4" /></span>
+            <span className="w-10 h-10 rounded-full bg-[#FAF5EE] border border-[#E7D8C2] text-[#7B5E43] flex items-center justify-center flex-shrink-0"><Link2 className="w-4 h-4" /></span>
           )}
         </div>
 
         {isGoogleUser ? (
           <>
-            <div className="flex items-center gap-1.5 text-[10.5px] text-[#4F6354] bg-[#F4F6F3] border border-[#DFE5DC] rounded-lg px-2.5 py-2">
+            <div className="flex items-center gap-1.5 text-[10.5px] text-[#55715E] bg-[#F1F5EC] border border-[#D8E2D3] rounded-lg px-2.5 py-2">
               <Cloud className="w-3.5 h-3.5 flex-shrink-0" /> 폰 · 아이패드 · 노트북과 실시간 동기화 중
             </div>
             <button
               onClick={onSignOut}
               disabled={authBusy === 'signout'}
-              className="w-full h-10 rounded-xl border border-[#EAE6DF] bg-[#FCFBF8] hover:bg-[#F7F6F2] text-[11.5px] font-medium text-[#8D938C] hover:text-[#8C4B3A] flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+              className="w-full h-10 rounded-xl border border-[#EAE0CE] bg-[#FFFCF4] hover:bg-[#F7F2E6] text-[11.5px] font-medium text-[#857A6C] hover:text-[#8C4B3A] flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
             >
               {authBusy === 'signout' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <LogOut className="w-3.5 h-3.5" />} 로그아웃
             </button>
           </>
         ) : (
           <>
-            <p className="text-[10.5px] text-[#8D938C] leading-relaxed">
+            <p className="text-[10.5px] text-[#857A6C] leading-relaxed">
               이 기기에만 저장돼 있어요. Google 계정을 연결하면 지금의 책과 기록을 그대로 옮겨 폰·아이패드·노트북에서도 이어서 볼 수 있어요.
             </p>
             <button
               onClick={onLinkGoogle}
               disabled={!!authBusy}
-              className="w-full h-11 rounded-xl bg-[#4F6354] hover:bg-[#445747] text-white text-[11.5px] font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+              className="w-full h-11 rounded-xl bg-[#55715E] hover:bg-[#48624F] text-white text-[11.5px] font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
             >
               {authBusy === 'link' ? <Loader2 className="w-4 h-4 animate-spin" /> : <GoogleMark className="w-4 h-4" />} Google 계정 연결하기
             </button>
@@ -3969,9 +5400,9 @@ const SettingsView = ({
       </div>
 
       {/* Gemini API 키 */}
-      <div className="bg-white p-6 rounded-2xl border border-[#EAE6DF] space-y-4">
+      <div className="bg-white p-6 rounded-2xl border border-[#EAE0CE] space-y-4">
         <div>
-          <label className="block text-[11px] font-medium text-[#6E746D] mb-1.5">
+          <label className="block text-[11px] font-medium text-[#6B6157] mb-1.5">
             Gemini API 키
           </label>
           <input
@@ -3979,50 +5410,50 @@ const SettingsView = ({
             value={gKey}
             onChange={e => setGKey(e.target.value)}
             placeholder="AI Studio에서 발급받은 Gemini API 키"
-            className="w-full p-2.5 bg-[#FAF9F6] border border-[#EAE6DF] rounded-lg text-[12px] font-mono focus:outline-none focus:border-[#4F6354] focus:bg-white"
+            className="w-full p-2.5 bg-[#FDF9F0] border border-[#EAE0CE] rounded-lg text-[12px] font-mono focus:outline-none focus:border-[#55715E] focus:bg-white"
           />
-          <p className="text-[10px] text-[#A2A79F] mt-2 leading-relaxed">
+          <p className="text-[10px] text-[#9C9284] mt-2 leading-relaxed">
             독서 모임 대화 · 쪽수 추론 · 사진 형광펜 발췌에 사용돼요.
           </p>
         </div>
 
         <button
           onClick={handleSave}
-          className="w-full py-3 bg-[#1E2320] hover:bg-[#333934] text-white rounded-xl text-[12px] font-semibold cursor-pointer transition-colors"
+          className="w-full py-3 bg-[#2A2520] hover:bg-[#3B352E] text-white rounded-xl text-[12px] font-semibold cursor-pointer transition-colors"
         >
           {isSaved ? '저장 완료' : '키 저장하기'}
         </button>
 
         {/* 무료 키 발급 가이드 */}
-        <div className="pt-4 border-t border-[#F0EDE6]">
+        <div className="pt-4 border-t border-[#F1E9DB]">
           <button
             onClick={() => setGuideOpen(v => !v)}
             className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
           >
-            <span className="text-[11.5px] font-semibold text-[#4F6354]">
-              🔑 무료 Gemini API 키 발급받는 법 <span className="text-[#A2A79F] font-normal">(1분 컷)</span>
+            <span className="text-[11.5px] font-semibold text-[#55715E]">
+              🔑 무료 Gemini API 키 발급받는 법 <span className="text-[#9C9284] font-normal">(1분 컷)</span>
             </span>
-            <ChevronLeft className={`w-3.5 h-3.5 text-[#A2A79F] flex-shrink-0 transition-transform ${guideOpen ? 'rotate-90' : '-rotate-90'}`} />
+            <ChevronLeft className={`w-3.5 h-3.5 text-[#9C9284] flex-shrink-0 transition-transform ${guideOpen ? 'rotate-90' : '-rotate-90'}`} />
           </button>
 
           {guideOpen && (
             <ol className="mt-3 space-y-2.5">
               {guideSteps.map((step, i) => (
-                <li key={i} className="flex items-start gap-2 text-[10.5px] leading-relaxed text-[#6E746D]">
-                  <span className="w-4 h-4 rounded-full bg-[#F4F6F3] border border-[#DFE5DC] text-[#4F6354] text-[9px] font-semibold flex items-center justify-center flex-shrink-0 mt-[1px]">{i + 1}</span>
+                <li key={i} className="flex items-start gap-2 text-[10.5px] leading-relaxed text-[#6B6157]">
+                  <span className="w-4 h-4 rounded-full bg-[#F1F5EC] border border-[#D8E2D3] text-[#55715E] text-[9px] font-semibold flex items-center justify-center flex-shrink-0 mt-[1px]">{i + 1}</span>
                   <span className="flex-1">{step}</span>
                 </li>
               ))}
             </ol>
           )}
 
-          <p className="mt-3 rounded-lg bg-[#FAF5EE] border border-[#EADFD0] px-3 py-2 text-[10px] leading-relaxed text-[#7B5E43]">
+          <p className="mt-3 rounded-lg bg-[#FAF5EE] border border-[#E7D8C2] px-3 py-2 text-[10px] leading-relaxed text-[#7B5E43]">
             키가 없어도 책 검색 · 책탑 쌓기 · 독서 노트는 모두 정상 작동해요. 키는 AI 독서 모임 대화 · 쪽수 자동 추론 · 형광펜 사진 OCR에만 사용됩니다.
           </p>
         </div>
       </div>
 
-      <p className="text-center text-[10px] text-[#A2A79F] leading-relaxed">
+      <p className="text-center text-[10px] text-[#9C9284] leading-relaxed">
         {shelfTitle} v2.2<br />
         모든 독서 데이터는 Firebase Firestore에 안전하게 보관됩니다.
       </p>
@@ -4032,15 +5463,15 @@ const SettingsView = ({
 
 // 공통 페이지 헤더
 const PageHeader = ({ icon, title, desc, action }: { icon: any, title: string, desc?: string, action?: any }) => (
-  <div className="flex items-end justify-between gap-3 border-b border-[#EAE6DF] pb-3">
+  <div className="flex items-end justify-between gap-3 border-b border-[#EAE0CE] pb-3">
     <div className="min-w-0">
-      <h2 className="font-semibold text-[16px] text-[#1E2320] flex items-center gap-2">
-        <span className="w-6 h-6 rounded-md bg-[#F4F6F3] border border-[#DFE5DC] flex items-center justify-center text-[#4F6354] flex-shrink-0">
+      <h2 className="font-semibold text-[16px] text-[#2A2520] flex items-center gap-2">
+        <span className="w-6 h-6 rounded-md bg-[#F1F5EC] border border-[#D8E2D3] flex items-center justify-center text-[#55715E] flex-shrink-0">
           {icon}
         </span>
         {title}
       </h2>
-      {desc && <p className="text-[11px] text-[#8D938C] mt-1">{desc}</p>}
+      {desc && <p className="text-[11px] text-[#857A6C] mt-1">{desc}</p>}
     </div>
     {action}
   </div>
