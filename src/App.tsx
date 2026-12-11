@@ -1513,6 +1513,11 @@ const DeskView = ({ books, onSelect, user, setTab, onAdd }: any) => {
   const [abandonModal, setAbandonModal] = useState<any>(null);
   const [currentPage, setCurrentPage] = useState('');
   const [reason, setReason] = useState('');
+  // 다 읽음 — 서재에 꽂기 전에 책등 색·제목을 고르는 모달
+  const [finishModal, setFinishModal] = useState<any>(null);
+  const [finishColor, setFinishColor] = useState('#5D7264');
+  const [finishTitle, setFinishTitle] = useState('');
+  const [isFinishing, setIsFinishing] = useState(false);
 
   // 잠시 덮어두기 (읽다 만 책 처리)
   const handleAbandon = async () => {
@@ -1528,15 +1533,32 @@ const DeskView = ({ books, onSelect, user, setTab, onAdd }: any) => {
     setTab('tower');
   };
 
-  // 완독 처리 (책상 -> 서재로)
-  const handleFinish = async (book: any) => {
-    if (!user) return;
-    const bookRef = doc(db, 'users', user.uid, 'books', book.id);
-    await setDoc(bookRef, {
-      status: 'finished',
-      endDate: todayLocalKey()
-    }, { merge: true });
-    setTab('tower');
+  // 완독 처리 입구 — 바로 저장하지 않고 책등 꾸미기 모달을 먼저 띄운다
+  const openFinishModal = (book: any) => {
+    setFinishModal(book);
+    setFinishColor(book.spineColor || getRandomColor());
+    setFinishTitle(book.displayTitle || book.title || '');
+  };
+
+  // 완독 확정 (책상 -> 서재로): 고른 책등 색·제목까지 함께 저장
+  const handleFinish = async () => {
+    if (!user || !finishModal || isFinishing) return;
+    setIsFinishing(true);
+    try {
+      const bookRef = doc(db, 'users', user.uid, 'books', finishModal.id);
+      await setDoc(bookRef, {
+        status: 'finished',
+        endDate: todayLocalKey(),
+        spineColor: finishColor,
+        displayTitle: finishTitle.trim() || finishModal.title
+      }, { merge: true });
+      setFinishModal(null);
+      setTab('tower');
+    } catch (e) {
+      console.error(e);
+      alert('서재에 꽂지 못했어요. 잠시 후 다시 시도해 주세요.');
+    }
+    setIsFinishing(false);
   };
 
   return (
@@ -1616,7 +1638,7 @@ const DeskView = ({ books, onSelect, user, setTab, onAdd }: any) => {
                     잠시 덮어두기
                   </button>
                   <button
-                    onClick={() => handleFinish(book)}
+                    onClick={() => openFinishModal(book)}
                     className="flex-1 py-2 text-[11px] font-medium text-[#4F6354] bg-[#F4F6F3] hover:bg-[#EEF1EC] rounded-lg transition-colors cursor-pointer border border-[#DFE5DC]"
                   >
                     다 읽었어요
@@ -1676,6 +1698,42 @@ const DeskView = ({ books, onSelect, user, setTab, onAdd }: any) => {
                 className="flex-1 py-2.5 bg-[#1E2320] text-white rounded-xl text-[11px] font-semibold hover:bg-[#333934] cursor-pointer"
               >
                 서재로 보내기
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 다 읽음 · 서재에 꽂기(책등 꾸미기) 모달 */}
+      {finishModal && (
+        <div className="fixed inset-0 bg-[#1E2320]/35 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white max-w-md w-full p-6 rounded-2xl border border-[#EAE6DF] shadow-2xl max-h-[88vh] overflow-y-auto soft-scroll">
+            <p className="text-[10px] tracking-[0.14em] text-[#A2A79F] mb-1">다 읽은 책</p>
+            <h3 className="font-semibold text-[15px] mb-1 text-[#1E2320]">서재에 꽂기 · 책등 꾸미기</h3>
+            <p className="text-[11px] text-[#8D938C] mb-4 leading-relaxed">
+              <span className="font-semibold text-[#3A403A]">{finishModal.title}</span> — 다 읽었어요. 서재 책탑에 꽂힐 책등 색과 제목을 정해 주세요.
+            </p>
+            <SpineStyleEditor
+              title={finishTitle}
+              fallbackTitle={finishModal.title}
+              onTitleChange={setFinishTitle}
+              color={finishColor}
+              onColorChange={setFinishColor}
+            />
+            <div className="flex gap-2 mt-5">
+              <button
+                onClick={() => setFinishModal(null)}
+                className="flex-1 py-2.5 bg-white border border-[#EAE6DF] rounded-xl text-[11px] font-medium text-[#6E746D] cursor-pointer hover:bg-[#FAF9F6]"
+              >
+                취소
+              </button>
+              <button
+                onClick={handleFinish}
+                disabled={isFinishing}
+                className="flex-1 py-2.5 bg-[#1E2320] text-white rounded-xl text-[11px] font-semibold hover:bg-[#333934] cursor-pointer disabled:opacity-60 flex items-center justify-center gap-1.5"
+              >
+                {isFinishing ? <Loader2 className="w-3 h-3 animate-spin" /> : <Bookmark className="w-3 h-3" />}
+                서재에 꽂기
               </button>
             </div>
           </div>
@@ -2179,6 +2237,89 @@ const WishlistView = ({ books, user, onSelect, setTab, onAdd }: any) => {
   );
 };
 
+// 책등 꾸미기 — 미리보기 · 책등 표시 제목 · 배경색(팔레트 칩 + 컬러 피커)
+// 등록 폼 · 도서 상세 · 완독 모달이 같은 모양을 함께 쓴다.
+const SpineStyleEditor = ({
+  title, fallbackTitle, onTitleChange, color, onColorChange,
+  textColor = '#FFFFFF', onTextColorChange
+}: any) => {
+  const current = String(color || '#5D7264');
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-col items-center justify-center p-5 bg-[#FAF9F6] rounded-xl border border-[#F0EDE6] gap-3">
+        <span className="text-[10px] tracking-[0.12em] text-[#A2A79F]">서재에 꽂힐 책등 미리보기</span>
+        <div
+          className="book-spine w-full max-w-xs h-10 flex items-center justify-center px-4"
+          style={{ backgroundColor: current }}
+        >
+          <span className="font-semibold text-[13px] truncate" style={{ color: textColor }}>
+            {title || fallbackTitle || '책등 제목'}
+          </span>
+        </div>
+      </div>
+
+      <div>
+        <label className="block text-[11px] font-medium text-[#6E746D] mb-1">책등 표시 제목 (길면 줄여주세요)</label>
+        <input
+          type="text"
+          value={title}
+          maxLength={40}
+          onChange={e => onTitleChange(e.target.value)}
+          className="w-full p-2.5 bg-[#FAF9F6] border border-[#EAE6DF] rounded-lg text-[13px] focus:outline-none focus:border-[#4F6354] focus:bg-white"
+        />
+      </div>
+
+      <div>
+        <label className="block text-[11px] font-medium text-[#6E746D] mb-1.5">책등 배경색</label>
+        <div className="flex flex-wrap gap-1.5 mb-2.5">
+          {SPINE_COLORS.map((c: string) => {
+            const isActive = current.toLowerCase() === c.toLowerCase();
+            return (
+              <button
+                key={c}
+                type="button"
+                aria-label={`책등 색 ${c}`}
+                aria-pressed={isActive}
+                onClick={() => onColorChange(c)}
+                className={`w-7 h-7 rounded-full cursor-pointer transition-all ${isActive
+                  ? 'ring-2 ring-[#1E2320]/45 ring-offset-2 ring-offset-[#FAF9F6] scale-105'
+                  : 'ring-1 ring-inset ring-black/10 hover:scale-110'}`}
+                style={{ backgroundColor: c }}
+              />
+            );
+          })}
+        </div>
+        <div className={`grid gap-3 ${onTextColorChange ? 'grid-cols-2' : 'grid-cols-1'}`}>
+          <div>
+            <label className="block text-[10px] text-[#8D938C] mb-1">직접 고르기</label>
+            <input
+              type="color"
+              value={current}
+              aria-label="책등 배경색 직접 고르기"
+              onChange={e => onColorChange(e.target.value)}
+              className="w-full h-10 bg-white border border-[#EAE6DF] rounded-lg p-1 cursor-pointer"
+            />
+            <span className="block text-[9.5px] text-[#A2A79F] mt-1 tabular-nums tracking-[0.06em]">{current.toUpperCase()}</span>
+          </div>
+          {onTextColorChange && (
+            <div>
+              <label className="block text-[10px] text-[#8D938C] mb-1">글자색</label>
+              <input
+                type="color"
+                value={textColor}
+                aria-label="책등 글자색"
+                onChange={e => onTextColorChange(e.target.value)}
+                className="w-full h-10 bg-white border border-[#EAE6DF] rounded-lg p-1 cursor-pointer"
+              />
+              <span className="block text-[9.5px] text-[#A2A79F] mt-1 tabular-nums tracking-[0.06em]">{String(textColor).toUpperCase()}</span>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
 // [4] 책 정보 작성 뷰 (상태 선택 · 책등 컬러 · 읽을 책 필드)
 const BookAddFormView = ({ user, initialBook, defaultStatus = 'reading', onSaved }: any) => {
   const [status, setStatus] = useState<'finished' | 'reading' | 'wishlist'>(defaultStatus);
@@ -2317,49 +2458,16 @@ const BookAddFormView = ({ user, initialBook, defaultStatus = 'reading', onSaved
           </div>
         ) : (
           <>
-            {/* 책등 미리보기 */}
-            <div className="flex flex-col items-center justify-center p-5 bg-[#FAF9F6] rounded-xl border border-[#F0EDE6] gap-3">
-              <span className="text-[10px] tracking-[0.12em] text-[#A2A79F]">서재에 꽂힐 책등 미리보기</span>
-              <div
-                className="book-spine w-full max-w-xs h-10 flex items-center justify-center px-4"
-                style={{ backgroundColor: bookData.spineColor }}
-              >
-                <span className="font-semibold text-[13px] truncate" style={{ color: bookData.textColor }}>
-                  {bookData.displayTitle || bookData.title}
-                </span>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-medium text-[#6E746D] mb-1">책등 표시 제목 (길면 줄여주세요)</label>
-              <input
-                type="text"
-                value={bookData.displayTitle}
-                onChange={e => setBookData({ ...bookData, displayTitle: e.target.value })}
-                className="w-full p-2.5 bg-[#FAF9F6] border border-[#EAE6DF] rounded-lg text-[13px] focus:outline-none focus:border-[#4F6354] focus:bg-white"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-[11px] font-medium text-[#6E746D] mb-1">책등 배경색</label>
-                <input
-                  type="color"
-                  value={bookData.spineColor}
-                  onChange={e => setBookData({ ...bookData, spineColor: e.target.value })}
-                  className="w-full h-10 bg-white border border-[#EAE6DF] rounded-lg p-1 cursor-pointer"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-medium text-[#6E746D] mb-1">글자색</label>
-                <input
-                  type="color"
-                  value={bookData.textColor}
-                  onChange={e => setBookData({ ...bookData, textColor: e.target.value })}
-                  className="w-full h-10 bg-white border border-[#EAE6DF] rounded-lg p-1 cursor-pointer"
-                />
-              </div>
-            </div>
+            {/* 책등 미리보기 · 표시 제목 · 배경색(팔레트 + 컬러 피커) */}
+            <SpineStyleEditor
+              title={bookData.displayTitle}
+              fallbackTitle={bookData.title}
+              onTitleChange={(v: string) => setBookData((prev: any) => ({ ...prev, displayTitle: v }))}
+              color={bookData.spineColor}
+              onColorChange={(v: string) => setBookData((prev: any) => ({ ...prev, spineColor: v }))}
+              textColor={bookData.textColor}
+              onTextColorChange={(v: string) => setBookData((prev: any) => ({ ...prev, textColor: v }))}
+            />
           </>
         )}
 
@@ -2796,6 +2904,9 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
   const [startDate, setStartDate] = useState(book.startDate || '');
   const [endDate, setEndDate] = useState(book.endDate || '');
   const [readFormats, setReadFormats] = useState<string[]>(readFormatList(book));
+  // 책등 색·표시 제목은 언제든 바꿀 수 있다
+  const [spineColor, setSpineColor] = useState(book.spineColor || '#5D7264');
+  const [displayTitle, setDisplayTitle] = useState(book.displayTitle || book.title || '');
   // '읽을 책'에서 적어둔 메모 — 읽는 중·완독한 뒤에도 남는 기록
   const [wishMemo, setWishMemo] = useState(wishMemoOf(book));
   const [isSaved, setIsSaved] = useState(false);
@@ -2870,7 +2981,9 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
       const bookRef = doc(db, 'users', user.uid, 'books', book.id);
       await setDoc(bookRef, {
         noteHtml: currentHtml, rating: normalizeRating(rating), review, startDate, endDate, readFormat: readFormats,
-        wishMemo: wishMemo.trim().slice(0, WISH_MEMO_MAX)
+        wishMemo: wishMemo.trim().slice(0, WISH_MEMO_MAX),
+        spineColor,
+        displayTitle: displayTitle.trim() || book.title
       }, { merge: true });
 
       setNoteHtml(currentHtml);
@@ -3146,6 +3259,28 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
                   className="w-full p-2.5 bg-[#FAF9F6] border border-[#EAE6DF] rounded-lg text-[12px] focus:outline-none focus:border-[#4F6354] focus:bg-white"
                 />
               </div>
+            </div>
+
+            {/* 책등 색·표시 제목은 언제든 바꿀 수 있다 (한 번 지정한 색도 다시 고르기) */}
+            <div className="pt-4 border-t border-[#F3F1EA]">
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <p className="text-[11px] font-semibold text-[#3A403A]">책등 꾸미기</p>
+                <button
+                  type="button"
+                  onClick={handleSaveAll}
+                  className="text-[10px] font-semibold text-[#4F6354] bg-[#F4F6F3] border border-[#DFE5DC] rounded-full px-2.5 py-1 cursor-pointer hover:bg-[#EEF1EC] transition-colors"
+                >
+                  책등 저장
+                </button>
+              </div>
+              <p className="text-[10px] text-[#A2A79F] mb-3 leading-relaxed">한 번 정한 책등 색도 언제든 바꿀 수 있어요. 위의 ‘기록 저장’을 눌러도 함께 저장됩니다.</p>
+              <SpineStyleEditor
+                title={displayTitle}
+                fallbackTitle={book.title}
+                onTitleChange={setDisplayTitle}
+                color={spineColor}
+                onColorChange={setSpineColor}
+              />
             </div>
 
             {isAbandoned && (
