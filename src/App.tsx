@@ -2838,7 +2838,7 @@ const SpineStyleEditor = ({
         <PaletteRow colors={coverColors} label="표지에서 뽑은 색" hint="(표지 이미지를 읽은 색이에요)" />
         <PaletteRow colors={harmony} label="지금 색에서 나온 추천" hint="(명도·채도·유사 색조)" />
 
-        <div className={`grid gap-3 ${onTextColorChange ? 'grid-cols-2' : 'grid-cols-1'}`}>
+        <div className="grid grid-cols-2 gap-3">
           <div>
             <label className="block text-[10px] text-[#857A6C] mb-1">직접 고르기</label>
             <input
@@ -2850,19 +2850,31 @@ const SpineStyleEditor = ({
             />
             <span className="block text-[9.5px] text-[#9C9284] mt-1 tabular-nums tracking-[0.06em]">{current.toUpperCase()}</span>
           </div>
-          {onTextColorChange && (
-            <div>
-              <label className="block text-[10px] text-[#857A6C] mb-1">글자색</label>
-              <input
-                type="color"
-                value={textColor || spineTextColor(current)}
-                aria-label="책등 글자색"
-                onChange={e => onTextColorChange(e.target.value)}
-                className="w-full h-10 bg-white border border-[#EAE0CE] rounded-lg p-1 cursor-pointer"
-              />
-              <span className="block text-[9.5px] text-[#9C9284] mt-1 tabular-nums tracking-[0.06em]">{(textColor || spineTextColor(current)).toUpperCase()}</span>
-            </div>
-          )}
+          <div>
+            <label className="block text-[10px] text-[#857A6C] mb-1">글자색</label>
+            {onTextColorChange ? (
+              <>
+                <input
+                  type="color"
+                  value={textColor || previewTextColor}
+                  aria-label="책등 글자색"
+                  onChange={e => onTextColorChange(e.target.value)}
+                  className="w-full h-10 bg-white border border-[#EAE0CE] rounded-lg p-1 cursor-pointer"
+                />
+                <span className="block text-[9.5px] text-[#9C9284] mt-1 tabular-nums tracking-[0.06em]">{(textColor || previewTextColor).toUpperCase()}</span>
+              </>
+            ) : (
+              <>
+                <div
+                  className="w-full h-10 rounded-lg border border-[#EAE0CE] flex items-center justify-center text-[10px] font-semibold"
+                  style={{ backgroundColor: current, color: previewTextColor }}
+                >
+                  자동
+                </div>
+                <span className="block text-[9.5px] text-[#9C9284] mt-1">밝기에 맞춰 자동 선택</span>
+              </>
+            )}
+          </div>
         </div>
         <p className="text-[9.5px] leading-relaxed text-[#A79C8C] mt-1.5">
           밝은 책등에는 어두운 글씨가 자동으로 붙어 잘 보여요.
