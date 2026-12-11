@@ -2713,7 +2713,12 @@ const SpineStyleEditor = ({
   coverUrl = '', spineImage = '', onSpineImageChange
 }: any) => {
   const current = String(color || '#55715E');
-  const previewTextColor = textColor || spineTextColor(current);
+  // 예전 기본값(#FFFFFF)은 '자동'으로 보고 밝기에 맞춰 글씨색을 정한다
+  const explicitText = String(textColor || '').toUpperCase();
+  const autoTextColor = spineTextColor(current);
+  const previewTextColor = explicitText && explicitText !== '#FFFFFF' && explicitText !== SPINE_TEXT_LIGHT
+    ? textColor
+    : autoTextColor;
   const [coverColors, setCoverColors] = useState<string[]>([]);
   const [isImageBusy, setIsImageBusy] = useState(false);
   const [imageNotice, setImageNotice] = useState('');
@@ -2856,12 +2861,12 @@ const SpineStyleEditor = ({
               <>
                 <input
                   type="color"
-                  value={textColor || previewTextColor}
+                  value={previewTextColor}
                   aria-label="책등 글자색"
                   onChange={e => onTextColorChange(e.target.value)}
                   className="w-full h-10 bg-white border border-[#EAE0CE] rounded-lg p-1 cursor-pointer"
                 />
-                <span className="block text-[9.5px] text-[#9C9284] mt-1 tabular-nums tracking-[0.06em]">{(textColor || previewTextColor).toUpperCase()}</span>
+                <span className="block text-[9.5px] text-[#9C9284] mt-1 tabular-nums tracking-[0.06em]">{String(previewTextColor).toUpperCase()}</span>
               </>
             ) : (
               <>
