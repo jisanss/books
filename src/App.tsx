@@ -3867,13 +3867,12 @@ const CharactersPanel = ({ characters, relations, onChange }: any) => {
 // ── 스케치 메모 (아이패드 Apple Pencil · 터치 · 마우스) ─────────────────
 const SKETCH_COLORS = ['#2A2520', '#55715E', '#C6604E', '#E9C46A', '#8FA6B8'];
 
-const SketchPad = ({ book, user, onInsertToNote, onNotify, onSaved }: any) => {
+const SketchPad = ({ book, user, onInsertToNote, onNotify, onSaved, savedImage = '' }: any) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [open, setOpen] = useState(false);
   const [tool, setTool] = useState<'pen' | 'eraser'>('pen');
   const [penColor, setPenColor] = useState(SKETCH_COLORS[0]);
   const [penWidth, setPenWidth] = useState(3);
-  const [savedImage, setSavedImage] = useState(String(book?.sketchImage || ''));
   const [isSaving, setIsSaving] = useState(false);
   const [notice, setNotice] = useState('');
   const drawing = useRef(false);
@@ -3975,7 +3974,6 @@ const SketchPad = ({ book, user, onInsertToNote, onNotify, onSaved }: any) => {
     try {
       const dataUrl = exportSketch();
       await setDoc(doc(db, 'users', user.uid, 'books', book.id), { sketchImage: dataUrl, sketchUpdatedAt: Date.now() }, { merge: true });
-      setSavedImage(dataUrl);
       setNotice(`스케치를 저장했어요. (약 ${dataUrlKilobytes(dataUrl)}KB)`);
       if (onSaved) onSaved(dataUrl);
       if (onNotify) onNotify('스케치 메모를 저장했어요');
@@ -3997,7 +3995,6 @@ const SketchPad = ({ book, user, onInsertToNote, onNotify, onSaved }: any) => {
     if (!window.confirm('저장해 둔 스케치를 지울까요? 독서 노트에 넣은 그림은 그대로 남아요.')) return;
     try {
       await setDoc(doc(db, 'users', user.uid, 'books', book.id), { sketchImage: '' }, { merge: true });
-      setSavedImage('');
       if (onSaved) onSaved('');
       const canvas = canvasRef.current;
       const ctx = canvas?.getContext('2d');
@@ -4389,6 +4386,7 @@ const BookDetailView = ({ user, book, apiKey, nickname, onClose, onResumeReading
             <SketchPad
               book={book}
               user={user}
+              savedImage={sketchImage}
               onNotify={showToast}
               onSaved={setSketchImage}
               onInsertToNote={(blockHtml: string) => {
