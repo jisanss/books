@@ -132,22 +132,23 @@ const hslToHex = (h: number, s: number, l: number): string => {
 };
 
 // 고른 색에서 명도·채도·유사 색조를 조화롭게 변주한 추천 색 6가지
+// 3안 다이어리 무드에 맞도록 채도를 눌러 은은하게 만든다.
 const buildHarmonyPalette = (hex: string): string[] => {
   const rgb = hexToRgb(hex);
   if (!rgb) return [];
   const { h, s, l } = hexToHsl(hex);
-  const lift = (value: number, amount: number) => Math.max(0, Math.min(100, value + amount));
-  const tones = [
-    [0, -Math.min(s * 0.35, 16), lift(l, 18) - l],
-    [0, -Math.min(s * 0.2, 10), l - lift(l, -16)],
-    [16, -6, 4],
-    [-16, -8, 3],
-    [0, lift(100 - s, 0) > 0 ? Math.min(18, 100 - s) : 0, 5],
-    [30, -14, 9]
+  const clamp = (value: number, min = 0, max = 100) => Math.max(min, Math.min(max, value));
+  const tones: [number, number, number][] = [
+    [0, -Math.min(20, s * 0.5), Math.min(18, 96 - l)],   // 같은 색조로 밝게
+    [0, Math.min(8, 100 - s), -Math.min(18, l - 8)],      // 같은 색조로 깊게
+    [14, -Math.min(18, s * 0.35), 2],                     // 따뜻한 이웃 색
+    [-14, -Math.min(18, s * 0.35), -2],                   // 차분한 이웃 색
+    [0, -(s * 0.55), 6],                                  // 먼지 센 듯 은은한 톤
+    [40, -(s * 0.4), 4]                                   // 올리브·머스타드 계열
   ];
   const out: string[] = [];
   tones.forEach(([dh, ds, dl]) => {
-    const next = hslToHex((h + dh + 360) % 360, s + ds, l + dl);
+    const next = hslToHex((h + dh + 360) % 360, clamp(s + ds, 6, 64), clamp(l + dl, 18, 92));
     if (!out.includes(next) && next.toUpperCase() !== String(hex).toUpperCase()) out.push(next);
   });
   return out.slice(0, 6);
