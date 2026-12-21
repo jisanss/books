@@ -4,9 +4,11 @@
 
 ## 주소
 
-- 활동 페이지: https://jisanss.github.io/candidate-eval/
-- 인쇄용 활동지: https://jisanss.github.io/candidate-eval/print.html
-- 교사용 대시보드: https://jisanss.github.io/candidate-eval/?teacher=1
+- 활동 페이지: https://jisanss.github.io/books/candidate-eval/
+- 인쇄용 활동지: https://jisanss.github.io/books/candidate-eval/print.html
+- 교사용 대시보드: https://jisanss.github.io/books/candidate-eval/?teacher=1
+
+> 배포 위치: `jisanss/books` 저장소 `gh-pages` 브랜치의 `candidate-eval/` 폴더 (새 저장소 생성 권한이 없어 서재 저장소 하위 폴더로 배포).
 
 ## 화면 구성
 

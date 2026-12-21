@@ -2,9 +2,9 @@
 
 > 수업 당일 아침, 아래 **① 그대로 쓰기 / ② 1분 연동(권장)** 중 하나만 고르시면 됩니다.
 
-- 활동 페이지: **https://jisanss.github.io/candidate-eval/**
-- 교사용 대시보드: **https://jisanss.github.io/candidate-eval/?teacher=1**
-- 인쇄용 활동지(PDF 저장 가능): **https://jisanss.github.io/candidate-eval/print.html**
+- 활동 페이지: **https://jisanss.github.io/books/candidate-eval/**
+- 교사용 대시보드: **https://jisanss.github.io/books/candidate-eval/?teacher=1**
+- 인쇄용 활동지(PDF 저장 가능): **https://jisanss.github.io/books/candidate-eval/print.html**
 
 ---
 

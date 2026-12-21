@@ -53,6 +53,14 @@
     @media print {
       .toolbar { display: none; }
       .sheet { padding: 0; max-width: none; }
+      .table-wrap { overflow: visible; box-shadow: none; }
+      table.compare { min-width: 0 !important; width: 100%; table-layout: fixed; font-size: 9.6px; }
+      table.compare th, table.compare td { padding: 5px 5px; }
+      table.compare th.rowhead, table.compare td.rowhead { width: 44px; min-width: 44px; font-size: 9.5px; }
+      .col-head { gap: 6px; }
+      .col-head .mini-badge { width: 22px; height: 22px; border-radius: 6px; font-size: 12px; }
+      .col-head b { font-size: 12px; }
+      .col-head span { font-size: 8.6px; }
       h2.part { margin-top: 16px; }
       .p-cand { break-inside: avoid; }
     }
