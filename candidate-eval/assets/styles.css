@@ -316,8 +316,8 @@ table.compare li { line-height: 1.55; }
 .bar-item { display: grid; grid-template-columns: 74px minmax(0,1fr) 72px; gap: 10px; align-items: center; font-size: 13px; }
 .bar-item .nm { font-weight: 800; display: flex; align-items: center; gap: 6px; }
 .bar-item .nm i { width: 10px; height: 10px; border-radius: 3px; background: var(--c, var(--primary)); display: inline-block; }
-.bar-track { height: 12px; background: var(--paper-deep); border-radius: 99px; overflow: hidden; }
-.bar-fill { height: 100%; background: var(--c, var(--primary)); border-radius: 99px; min-width: 0; transition: width .35s ease; }
+.bar-track { display: block; height: 12px; background: var(--paper-deep); border-radius: 99px; overflow: hidden; }
+.bar-fill { display: block; height: 100%; background: var(--c, var(--primary)); border-radius: 99px; min-width: 0; transition: width .35s ease; }
 .bar-item .val { text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; color: var(--ink-2); white-space: nowrap; }
 .bar-item .val small { color: var(--ink-3); font-weight: 600; }
 .cross-table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
