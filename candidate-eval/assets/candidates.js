@@ -5,6 +5,7 @@ window.CANDIDATES = [
   {
     id: 'A',
     ballot: 1,
+    avatar: 'assets/avatars/candidate-a.png',
     color: '#2E62AE',
     tint: '#E8F0FA',
     ink: '#1D4480',
@@ -47,6 +48,7 @@ window.CANDIDATES = [
   {
     id: 'B',
     ballot: 2,
+    avatar: 'assets/avatars/candidate-b.png',
     color: '#CE5F3D',
     tint: '#FBEDE7',
     ink: '#8F3B1F',
@@ -90,6 +92,7 @@ window.CANDIDATES = [
   {
     id: 'C',
     ballot: 3,
+    avatar: 'assets/avatars/candidate-c.png',
     color: '#1F8A78',
     tint: '#E4F4F0',
     ink: '#11604F',
@@ -128,6 +131,7 @@ window.CANDIDATES = [
   {
     id: 'D',
     ballot: 4,
+    avatar: 'assets/avatars/candidate-d.png',
     color: '#6C51A6',
     tint: '#EFE9F8',
     ink: '#4B357F',

@@ -105,7 +105,10 @@
     grid.innerHTML = CANDIDATES.map(c => `
       <article class="cand" style="${candStyle(c)}" aria-label="후보 ${c.id} 공보물">
         <div class="cand-head">
-          <div class="cand-badge" aria-hidden="true">${c.id}</div>
+          <div class="cand-avatar avatar" aria-hidden="true">
+            <img src="${c.avatar}" alt="" width="92" height="92">
+            <span class="avatar-tag">${c.id}</span>
+          </div>
           <div class="cand-id">
             <div class="cand-ballot">기호 ${c.ballot} · 후보 ${c.id}</div>
             <div class="cand-name">후보 ${c.id}</div>
@@ -158,7 +161,7 @@
         <thead>
           <tr>
             <th class="rowhead" scope="col">구분</th>
-            ${CANDIDATES.map(c => `<th scope="col" style="${candStyle(c)}"><div class="col-head"><span class="mini-badge">${c.id}</span><span><b>후보 ${c.id}</b><span>기호 ${c.ballot} · ${esc(c.meta.gender)} · ${esc(c.meta.age)} · ${esc(c.meta.track)}</span></span></div></th>`).join('')}
+            ${CANDIDATES.map(c => `<th scope="col" style="${candStyle(c)}"><div class="col-head"><span class="mini-avatar avatar" aria-hidden="true"><img src="${c.avatar}" alt="" width="42" height="42"><span class="avatar-tag">${c.id}</span></span><span class="col-head-text"><b>후보 ${c.id}</b><span>기호 ${c.ballot} · ${esc(c.meta.gender)} · ${esc(c.meta.age)} · ${esc(c.meta.track)}</span></span></div></th>`).join('')}
           </tr>
         </thead>
         <tbody>
@@ -217,8 +220,8 @@
       <label class="choice" style="${candStyle(c)}">
         <input type="radio" name="choice" value="${c.id}">
         <span class="choice-inner">
-          <span class="cb" aria-hidden="true">${c.id}</span>
-          <span><b>후보 ${c.id} <small style="font-weight:600;color:var(--ink-3);font-size:12px">기호 ${c.ballot}</small></b><span>${esc(c.slogan)}</span></span>
+          <span class="cb choice-avatar avatar" aria-hidden="true"><img src="${c.avatar}" alt="" width="48" height="48"><span class="avatar-tag">${c.id}</span></span>
+          <span class="choice-text"><b>후보 ${c.id} <small style="font-weight:600;color:var(--ink-3);font-size:12px">기호 ${c.ballot}</small></b><span>${esc(c.slogan)}</span></span>
         </span>
       </label>`).join('');
     $('#critGrid').innerHTML = CRITERIA.map(k => `
@@ -286,7 +289,7 @@
     card.innerHTML = `
       <div class="eval-top"><span class="eval-kicker">내 평가 카드 · 후보자 평가</span><span class="eval-time">${esc(formatTime(r.ts))}</span></div>
       <div class="eval-main">
-        <div class="cand-badge" aria-hidden="true">${c.id}</div>
+        <div class="eval-avatar avatar" aria-hidden="true"><img src="${c.avatar}" alt="" width="76" height="76"><span class="avatar-tag">${c.id}</span></div>
         <div>
           <div class="who">${esc(r.respondent)} · 내가 뽑고 싶은 대표</div>
           <div class="pick">후보 ${c.id} <span style="font-size:14px;font-weight:700;color:var(--ink-3)">기호 ${c.ballot} · ${esc(c.meta.gender)} · ${esc(c.meta.age)} · ${esc(c.meta.track)} 분과</span></div>
@@ -323,6 +326,15 @@
     return out;
   }
 
+  function loadImage(src) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('image load failed'));
+      img.src = src;
+    });
+  }
+
   async function drawEvalCardCanvas(r) {
     try { if (document.fonts && document.fonts.ready) await document.fonts.ready; } catch (e) {}
     const W = 1080, H = 1350;
@@ -347,12 +359,28 @@
     ctx.fillText('내 평가 카드 · 후보자 평가', X, Y);
     ctx.textAlign = 'right'; ctx.fillText(formatTime(r.ts), W - X, Y); ctx.textAlign = 'left';
 
-    // 배지 + 후보
+    // 아바타 + 후보 (이미지를 못 불러오면 기존 기호 배지로 대체)
     Y += 46;
-    ctx.fillStyle = c.color; roundRect(ctx, X, Y, 132, 132, 30); ctx.fill();
-    ctx.fillStyle = '#FFFFFF'; ctx.font = `800 76px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(c.id, X + 66, Y + 70);
-    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    let avatarDrawn = false;
+    try {
+      const img = await loadImage(c.avatar);
+      ctx.save(); roundRect(ctx, X, Y, 132, 132, 30); ctx.clip();
+      ctx.drawImage(img, X, Y, 132, 132);
+      ctx.restore();
+      ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 5; roundRect(ctx, X + 2.5, Y + 2.5, 127, 127, 28); ctx.stroke();
+      ctx.fillStyle = c.color; ctx.beginPath(); ctx.arc(X + 118, Y + 118, 25, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 5; ctx.stroke();
+      ctx.fillStyle = '#FFFFFF'; ctx.font = `800 27px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(c.id, X + 118, Y + 119);
+      ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+      avatarDrawn = true;
+    } catch (e) {}
+    if (!avatarDrawn) {
+      ctx.fillStyle = c.color; roundRect(ctx, X, Y, 132, 132, 30); ctx.fill();
+      ctx.fillStyle = '#FFFFFF'; ctx.font = `800 76px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(c.id, X + 66, Y + 70);
+      ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    }
     ctx.fillStyle = '#7A7E96'; ctx.font = `700 26px ${FONT}`;
     ctx.fillText(`${r.respondent} · 내가 뽑고 싶은 대표`, X + 156, Y + 44);
     ctx.fillStyle = '#20233F'; ctx.font = `800 56px ${FONT}`;

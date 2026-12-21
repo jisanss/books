@@ -106,12 +106,26 @@ a { color: var(--primary); }
 }
 .cand::before { content: ''; display: block; height: 6px; background: var(--c, var(--primary)); }
 .cand-head { display: flex; gap: 14px; align-items: center; padding: 18px 20px 6px; }
-.cand-badge {
-  flex: 0 0 auto; width: 58px; height: 58px; border-radius: 16px;
-  background: var(--c); color: #fff; display: grid; place-items: center;
-  font-size: 30px; font-weight: 800; letter-spacing: 0; line-height: 1;
-  box-shadow: inset 0 0 0 3px rgba(255,255,255,.28);
+/* 캐리커처 아바타 (기호 A~D 태그를 오른쪽 아래에 겹침) */
+.avatar {
+  position: relative; display: block; flex: 0 0 auto; line-height: 0;
+  border-radius: 24px; background: var(--tint, var(--paper-deep));
 }
+.avatar > img {
+  display: block; width: 100%; height: 100%; border-radius: inherit; object-fit: cover;
+  border: 1.5px solid color-mix(in srgb, var(--c) 30%, var(--line));
+  background: var(--tint, var(--paper-deep));
+}
+.avatar .avatar-tag {
+  position: absolute; right: -7px; bottom: -7px; z-index: 1; box-sizing: border-box;
+  min-width: 30px; height: 30px; padding: 0 6px; display: grid; place-items: center;
+  border-radius: 999px; border: 2.5px solid var(--card, #fff);
+  background: var(--c); color: #fff; font-size: 15px; font-weight: 800; line-height: 1;
+  box-shadow: 0 2px 6px rgba(32,35,63,.18);
+  -webkit-print-color-adjust: exact; print-color-adjust: exact;
+}
+.cand-avatar { width: 92px; height: 92px; border-radius: 24px; }
+.cand-avatar .avatar-tag { min-width: 32px; height: 32px; font-size: 16px; }
 .cand-id { min-width: 0; }
 .cand-ballot { font-size: 12px; font-weight: 700; color: var(--ink-3); letter-spacing: 0.02em; }
 .cand-name { font-size: 22px; font-weight: 800; line-height: 1.25; }
@@ -198,9 +212,11 @@ table.compare th.rowhead, table.compare td.rowhead {
 }
 table.compare thead th.rowhead { z-index: 3; }
 .col-head { display: flex; align-items: center; gap: 10px; }
-.col-head .mini-badge { width: 34px; height: 34px; border-radius: 10px; background: var(--c); color: #fff; display: grid; place-items: center; font-weight: 800; font-size: 17px; }
-.col-head b { display: block; font-size: 16px; }
-.col-head span { display: block; font-size: 12px; color: var(--ink-3); font-weight: 600; }
+.col-head .mini-avatar { width: 42px; height: 42px; border-radius: 12px; }
+.col-head .mini-avatar .avatar-tag { min-width: 19px; height: 19px; padding: 0 4px; font-size: 10.5px; border-width: 2px; right: -5px; bottom: -5px; box-shadow: none; }
+.col-head .col-head-text { min-width: 0; }
+.col-head b { display: block; font-size: 16px; line-height: 1.25; }
+.col-head .col-head-text > span { display: block; font-size: 12px; color: var(--ink-3); font-weight: 600; line-height: 1.35; margin-top: 1px; }
 table.compare .slogan-cell { font-weight: 800; color: var(--ci); background: var(--tint); }
 table.compare ul { margin: 0; padding-left: 16px; display: grid; gap: 4px; }
 table.compare li { line-height: 1.55; }
@@ -237,9 +253,11 @@ table.compare li { line-height: 1.55; }
   border: 1.5px solid var(--line); border-radius: 12px; transition: border-color .15s, background .15s, box-shadow .15s;
   height: 100%;
 }
-.choice-inner .cb { flex: 0 0 auto; width: 40px; height: 40px; border-radius: 11px; background: var(--c); color: #fff; display: grid; place-items: center; font-size: 21px; font-weight: 800; }
+.choice-inner .choice-avatar { width: 46px; height: 46px; border-radius: 13px; }
+.choice-inner .choice-avatar .avatar-tag { min-width: 20px; height: 20px; padding: 0 4px; font-size: 11px; border-width: 2px; right: -5px; bottom: -5px; box-shadow: none; }
+.choice-inner .choice-text { display: block; min-width: 0; }
 .choice-inner b { display: block; font-size: 15.5px; line-height: 1.3; }
-.choice-inner span { display: block; font-size: 12.4px; color: var(--ink-3); line-height: 1.4; margin-top: 2px; }
+.choice-inner .choice-text > span { display: block; font-size: 12.4px; color: var(--ink-3); line-height: 1.4; margin-top: 2px; }
 .choice input:checked + .choice-inner { border-color: var(--c); background: var(--tint); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 18%, transparent); }
 .choice input:focus-visible + .choice-inner { outline: 3px solid rgba(47,50,115,.35); outline-offset: 2px; }
 
@@ -285,7 +303,8 @@ table.compare li { line-height: 1.55; }
 .eval-kicker { font-size: 12px; font-weight: 800; color: var(--ink-3); letter-spacing: .06em; }
 .eval-time { font-size: 12px; color: var(--ink-3); }
 .eval-main { display: flex; align-items: center; gap: 14px; }
-.eval-main .cand-badge { width: 64px; height: 64px; font-size: 34px; }
+.eval-main .eval-avatar { width: 76px; height: 76px; border-radius: 20px; }
+.eval-main .eval-avatar .avatar-tag { min-width: 28px; height: 28px; font-size: 14px; }
 .eval-main .who { font-size: 12.5px; color: var(--ink-3); font-weight: 700; }
 .eval-main .pick { font-size: 25px; font-weight: 800; line-height: 1.2; }
 .eval-main .pick-slogan { font-size: 13.8px; color: var(--ink-2); margin-top: 2px; }
@@ -413,5 +432,7 @@ table.compare li { line-height: 1.55; }
   .wrap { max-width: none; padding: 0; }
   .cand, .panel, .table-wrap { box-shadow: none; break-inside: avoid; }
   .cand-grid { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .avatar, .avatar > img, .avatar .avatar-tag { break-inside: avoid; }
+  .avatar .avatar-tag { box-shadow: none; }
   a { color: inherit; text-decoration: none; }
 }
