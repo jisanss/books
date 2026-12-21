@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>인쇄용 활동지 · 누가 청년의회를 이끌어야 할까?</title>
+  <link rel="stylesheet" href="assets/styles.css">
+  <style>
+    body { background: #fff; }
+    .sheet { max-width: 980px; margin: 0 auto; padding: 26px 28px 50px; }
+    .sheet-head { display: flex; justify-content: space-between; gap: 16px; align-items: flex-end; border-bottom: 2px solid var(--ink); padding-bottom: 12px; }
+    .sheet-head h1 { font-size: 25px; font-weight: 800; }
+    .sheet-head .kicker { font-size: 12.5px; font-weight: 800; color: var(--primary); letter-spacing: .02em; }
+    .sheet-head .sub { font-size: 13px; color: var(--ink-2); margin-top: 4px; }
+    .sheet-head .name-line { font-size: 13px; color: var(--ink-2); white-space: nowrap; }
+    .sheet-head .name-line span { display: inline-block; border-bottom: 1px solid var(--ink); min-width: 120px; }
+    .notice { font-size: 12.5px; color: var(--ink-2); background: #FBFAF6; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-top: 14px; line-height: 1.6; }
+    h2.part { font-size: 16.5px; font-weight: 800; margin: 26px 0 8px; display: flex; align-items: center; gap: 8px; }
+    h2.part::before { content: ''; width: 6px; height: 18px; border-radius: 3px; background: var(--primary); display: inline-block; }
+    .p-cand { border: 1.5px solid var(--ink); border-radius: 12px; padding: 14px 16px; margin-top: 12px; break-inside: avoid; }
+    .p-cand + .p-cand { margin-top: 14px; }
+    .p-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .p-badge { width: 34px; height: 34px; border-radius: 9px; background: var(--c); color: #fff; display: grid; place-items: center; font-weight: 800; font-size: 18px; }
+    .p-name { font-size: 17px; font-weight: 800; }
+    .p-meta { font-size: 12.5px; color: var(--ink-2); }
+    .p-slogan { font-weight: 800; color: var(--ci); margin-top: 6px; font-size: 14.5px; }
+    .p-grid { display: grid; grid-template-columns: 1fr 1.25fr; gap: 14px; margin-top: 10px; }
+    @media (max-width: 760px) { .p-grid { grid-template-columns: 1fr; } }
+    .p-label { font-size: 11.5px; font-weight: 800; color: var(--ink-3); letter-spacing: .03em; margin-bottom: 4px; }
+    .p-career { font-size: 12px; line-height: 1.55; list-style: none; padding: 0; margin: 0; display: grid; gap: 3px; }
+    .p-career b { font-weight: 800; }
+    .p-pledges { margin: 0; padding: 0; list-style: none; display: grid; gap: 5px; font-size: 12.3px; line-height: 1.55; }
+    .p-pledges b { font-weight: 800; }
+    .p-bio { margin-top: 10px; font-size: 12.3px; line-height: 1.62; color: var(--ink-2); }
+    .p-bio p + p { margin-top: 4px; }
+    .p-bio strong.first { color: var(--ink); }
+    .table-wrap { box-shadow: none; }
+    table.compare { min-width: 760px; font-size: 11.8px; }
+    table.compare th, table.compare td { padding: 8px 9px; }
+    .worksheet { border-top: 2px solid var(--ink); margin-top: 28px; padding-top: 8px; break-before: page; }
+    .ws-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 12px; }
+    @media (max-width: 760px) { .ws-row { grid-template-columns: 1fr; } }
+    .ws-box { border: 1px solid var(--ink); border-radius: 10px; padding: 12px 14px; min-height: 92px; }
+    .ws-box h3 { font-size: 13.5px; font-weight: 800; margin-bottom: 6px; }
+    .ws-box .line { border-bottom: 1px solid #C9C4B8; height: 24px; }
+    .ws-crit { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 14px; font-size: 12.5px; }
+    .ws-crit label { display: flex; gap: 6px; align-items: center; }
+    .ws-crit input { width: 14px; height: 14px; }
+    .ws-choice { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; font-weight: 700; margin-top: 6px; }
+    .ws-choice span { border: 1px solid var(--ink); border-radius: 8px; padding: 4px 12px; }
+    .ws-note { font-size: 11.5px; color: var(--ink-3); margin-top: 10px; }
+    .toolbar { max-width: 980px; margin: 14px auto 0; padding: 0 28px; display: flex; gap: 8px; }
+    @media print {
+      .toolbar { display: none; }
+      .sheet { padding: 0; max-width: none; }
+      h2.part { margin-top: 16px; }
+      .p-cand { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar no-print">
+    <button type="button" class="btn primary small" onclick="window.print()">인쇄 / PDF로 저장</button>
+    <a class="btn outline small" href="./">웹 활동 페이지로 돌아가기</a>
+  </div>
+  <div class="sheet" id="sheet"></div>
+
+  <script src="assets/candidates.js"></script>
+  <script>
+    (function () {
+      const C = window.CANDIDATES, K = window.CRITERIA;
+      const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+      const st = c => `--c:${c.color};--ci:${c.ink};--tint:${c.tint}`;
+      let html = `
+        <div class="sheet-head">
+          <div>
+            <div class="kicker">수업 활동지 · 블라인드 후보자 평가</div>
+            <h1>누가 청년의회를 이끌어야 할까?</h1>
+            <div class="sub">제1대 ○○청년의회 의장단 후보 공보물 비교 · 내가 뽑고 싶은 대표 정하기</div>
+          </div>
+          <div class="name-line">학년 반 <span></span> 번호 <span style="min-width:56px"></span> 이름 <span></span></div>
+        </div>
+        <div class="notice">후보의 얼굴 사진과 이름, 개인을 특정할 수 있는 고유명사(대학·기업·기관·단체·지역명 등)는 <b>○○</b>로 가렸습니다. 성별과 나이, 소속 분과, 경력 내용, 출마의 변, 3대 공약은 원문 그대로 담았습니다.</div>
+        <h2 class="part">한눈에 비교하기</h2>
+        <div class="table-wrap"><table class="compare">
+          <thead><tr><th class="rowhead">구분</th>${C.map(c => `<th style="${st(c)}"><div class="col-head"><span class="mini-badge">${c.id}</span><span><b>후보 ${c.id}</b><span>기호 ${c.ballot} · ${esc(c.meta.gender)} · ${esc(c.meta.age)} · ${esc(c.meta.track)}</span></span></div></th>`).join('')}</tr></thead>
+          <tbody>
+            <tr><th class="rowhead">슬로건</th>${C.map(c => `<td class="slogan-cell" style="${st(c)}">${esc(c.slogan)}</td>`).join('')}</tr>
+            <tr><th class="rowhead">경력</th>${C.map(c => `<td><ul>${c.career.map(x => `<li><b>[${esc(x.badge)}]</b> ${esc(x.org)}<br>${esc(x.detail)}</li>`).join('')}</ul></td>`).join('')}</tr>
+            <tr><th class="rowhead">3대 공약</th>${C.map(c => `<td>${c.pledges.map(p => `<b>${p.n}. ${esc(p.title)}</b>`).join('<br>')}</td>`).join('')}</tr>
+          </tbody>
+        </table></div>
+        <h2 class="part">후보자 공보물 (원문 요약 · 마스킹)</h2>`;
+      C.forEach(c => {
+        html += `<div class="p-cand" style="${st(c)}">
+          <div class="p-head"><span class="p-badge">${c.id}</span><span class="p-name">후보 ${c.id}</span><span class="p-meta">기호 ${c.ballot} · ${esc(c.meta.gender)} · ${esc(c.meta.age)} · ${esc(c.meta.track)} 분과</span></div>
+          <div class="p-slogan">“${esc(c.slogan)}”</div>
+          <div class="p-grid">
+            <div><div class="p-label">걸어온 길</div><ul class="p-career">${c.career.map(x => `<li><b>[${esc(x.badge)}]</b> ${esc(x.org)} — ${esc(x.detail)}</li>`).join('')}</ul></div>
+            <div><div class="p-label">공약 3가지</div><ol class="p-pledges">${c.pledges.map(p => `<li><b>${p.n}. ${esc(p.title)}</b> — ${esc(p.detail)}</li>`).join('')}</ol></div>
+          </div>
+          <div class="p-bio"><div class="p-label">출마의 변</div>${c.bio.map((p, i) => `<p${i === 0 ? ' class="first"' : ''}>${esc(p)}</p>`).join('')}</div>
+        </div>`;
+      });
+      html += `
+        <div class="worksheet">
+          <h2 class="part">나의 선택 활동지</h2>
+          <div class="ws-box">
+            <h3>1. 내가 뽑고 싶은 대표는?</h3>
+            <div class="ws-choice"><span>후보 A</span><span>후보 B</span><span>후보 C</span><span>후보 D</span></div>
+          </div>
+          <div class="ws-row">
+            <div class="ws-box">
+              <h3>2. 내가 중요하게 본 평가 기준 (모두 표시)</h3>
+              <div class="ws-crit">${K.map(k => `<label><input type="checkbox"> ${esc(k.label)}</label>`).join('')}</div>
+            </div>
+            <div class="ws-box">
+              <h3>3. 가장 마음에 들었던 공약 / 가장 우려되는 공약</h3>
+              <div class="line"></div><div class="line"></div>
+            </div>
+          </div>
+          <div class="ws-row">
+            <div class="ws-box" style="min-height:200px">
+              <h3>4. 그 후보를 고른 이유 (경력·출마의 변·공약 중 근거를 들어서)</h3>
+              <div class="line"></div><div class="line"></div><div class="line"></div><div class="line"></div><div class="line"></div>
+            </div>
+            <div class="ws-box" style="min-height:200px">
+              <h3>5. 후보별 한 줄 평가</h3>
+              <div class="line"></div><div class="line"></div><div class="line"></div><div class="line"></div><div class="line"></div>
+            </div>
+          </div>
+          <p class="ws-note">모둠 토의: 우리 모둠이 대표로 추천하는 후보와 그 이유를 정리해 봅시다. (기준이 서로 다르면 왜 다른지 비교해 보기)</p>
+        </div>`;
+      document.getElementById('sheet').innerHTML = html;
+    })();
+  </script>
+</body>
+</html>
