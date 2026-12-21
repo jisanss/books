@@ -694,6 +694,9 @@ function doPost(e) {
      ========================================================= */
   function initTeacher() {
     loadTeacherConfig();
+    /* candidates.js의 아바타 경로는 학생용 루트 기준(assets/avatars/…)이므로
+       이 교사용 하위 폴더에서도 맞게 학생용 루트 기준 절대 주소로 바꿔 둔다. */
+    CANDIDATES.forEach(c => { c.avatar = new URL('../' + c.avatar, location.href).href; });
     bindTeacherUi();
     refreshQrSection();
     refreshRemote().then(renderDashboard);
