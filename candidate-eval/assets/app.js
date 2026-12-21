@@ -1098,7 +1098,11 @@ function doPost(e) {
     if (pollTimer) clearInterval(pollTimer);
     pollTimer = setInterval(async () => {
       if (currentTab !== 'teacher') return;
-      if (CONFIG.mode === 'gas' || CONFIG.mode === 'rtdb') { await refreshRemote(); renderDashboard(); }
+      if (CONFIG.mode === 'gas' || CONFIG.mode === 'rtdb') {
+        const before = JSON.stringify(remoteItems);
+        await refreshRemote();
+        if (JSON.stringify(remoteItems) !== before) renderDashboard();
+      }
     }, 5000);
   }
 
