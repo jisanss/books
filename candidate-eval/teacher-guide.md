@@ -54,7 +54,7 @@
 ## ④ Firebase Realtime Database (선택)
 
 - 이미 쓰고 계신 RTDB가 있다면 주소(`https://….firebaseio.com`)를 넣고 규칙을 `{"rules": {"candidateEval": {".read": true, ".write": true}}}`로 엽니다. 학생 제출은 `candidateEval/responses/{id}.json`에 쌓입니다.
-- 참고: 지선 님 서재 프로젝트(`jisan-s-book`)의 **Firestore**는 규칙이 `users/{uid}` 밖 컬렉션의 읽기·쓰기를 거부하는 것을 확인했어요(익명 로그인은 켜져 있으나 새 컬렉션 쓰기 `PERMISSION_DENIED 403`). 그래서 서재 프로젝트는 쓰지 않았습니다.
+- 참고: 기존 서재(books) 앱의 **Firestore**는 규칙이 `users/{uid}` 밖 컬렉션의 읽기·쓰기를 거부하는 것을 확인했어요(익명 로그인은 켜져 있으나 새 컬렉션 쓰기 `PERMISSION_DENIED 403`). 그래서 서재 프로젝트는 쓰지 않았습니다.
 
 ---
 

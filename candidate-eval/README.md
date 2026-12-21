@@ -23,7 +23,7 @@
 1. **연결 없음(기본값)** — 설정 없이 바로 사용. 학생은 ‘내 평가 카드’를 복사/PNG 저장해 리로스쿨·패들렛·단톡방에 올립니다. (이 기기의 제출 기록은 교사용 대시보드에 ‘이 기기’로 표시)
 2. **Google Apps Script 웹앱(권장)** — 구글 시트에 `apps-script/Code.gs`를 붙여넣고 웹 앱으로 배포한 뒤, `…/exec` 주소를 교사용 화면에 넣으면 실시간 취합·집계·CSV가 됩니다. 자세한 절차는 `teacher-guide.md`.
 3. **Google Forms** — 이미 만든 폼이 있으면 폼 주소와 entry ID를 넣어 제출 시 폼으로 자동 전송합니다. 집계는 응답 시트 CSV를 대시보드의 ‘CSV 가져오기’로 올립니다.
-4. **Firebase Realtime Database** — RTDB 주소(`https://…firebaseio.com`)를 넣으면 `candidateEval/responses/{id}.json`으로 저장·조회합니다. (기존 지선 님 서재 Firebase 프로젝트 `jisan-s-book`의 Firestore 규칙은 외부 컬렉션 쓰기를 막고 있어(403) 재사용하지 않습니다.)
+4. **Firebase Realtime Database** — RTDB 주소(`https://…firebaseio.com`)를 넣으면 `candidateEval/responses/{id}.json`으로 저장·조회합니다. (기존 서재(books) 앱의 Firestore 규칙은 외부 컬렉션 쓰기를 막고 있어(익명 토큰으로도 403) 재사용하지 않습니다.)
 
 수집 설정은 `?c=<압축 설정>`으로 수업 링크·QR에 담겨 학생 기기로 전달됩니다. 설정은 서버가 아니라 교사·학생 브라우저의 localStorage에만 저장됩니다.
 
