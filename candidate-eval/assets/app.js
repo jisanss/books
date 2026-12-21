@@ -84,7 +84,7 @@
   function showTab(tab) {
     currentTab = tab;
     const isTeacher = tab === 'teacher';
-    $('#hero').hidden = isTeacher;
+    $('#hero').hidden = isTeacher || tab === 'result';
     $('#view-candidates').hidden = tab !== 'candidates';
     $('#view-form').hidden = tab !== 'form';
     $('#view-result').hidden = tab !== 'result';
@@ -525,7 +525,7 @@
     }
     const banner = $('#resultBanner');
     banner.className = 'result-banner ' + bannerClass;
-    banner.innerHTML = bannerHtml;
+    banner.innerHTML = '<div>' + bannerHtml + '</div>';
     $('#resultNote').textContent = note;
     renderResult(rec);
     showTab('result');
