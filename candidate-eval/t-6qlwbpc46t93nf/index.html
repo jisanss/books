@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>교사용 대시보드 · 후보자 평가</title>
+  <meta name="theme-color" content="#F5F2EA">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232F3273'/%3E%3Cpath d='M18 33.5l9.5 9.5L47 23' fill='none' stroke='%23fff' stroke-width='6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="../assets/styles.css?v=20261222d">
+  <style>
+    .teacher-wrap { margin-top: 18px; }
+    .teacher-top-link { margin-left: auto; }
+    .dash-avatars { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+    .dash-avatar-card { display: flex; align-items: center; gap: 10px; border: 1px solid var(--line-soft); border-radius: 12px; padding: 10px 11px; background: #FDFCF9; }
+    .dash-avatar-card .dash-avatar { width: 52px; height: 52px; border-radius: 14px; }
+    .dash-avatar-card .dash-avatar .avatar-tag { min-width: 20px; height: 20px; padding: 0 4px; font-size: 11px; border-width: 2px; right: -5px; bottom: -5px; box-shadow: none; }
+    .dash-avatar-card b { display: block; font-size: 14.5px; line-height: 1.3; }
+    .dash-avatar-card .meta { display: block; font-size: 11.5px; color: var(--ink-3); line-height: 1.4; }
+    .dash-avatar-card .votes { display: block; font-size: 12px; font-weight: 800; color: var(--ci); margin-top: 2px; }
+    .cross-cand { display: inline-flex; flex-direction: column; align-items: center; gap: 4px; }
+    .cross-cand .mini-avatar { width: 28px; height: 28px; border-radius: 8px; }
+    .cross-cand .mini-avatar .avatar-tag { min-width: 13px; height: 13px; padding: 0 3px; font-size: 8px; border-width: 1.5px; right: -3px; bottom: -3px; box-shadow: none; }
+    .resp-choice .resp-avatar { width: 22px; height: 22px; border-radius: 7px; }
+    .resp-choice .resp-avatar > img { border-width: 1px; }
+    @media (max-width: 900px) { .dash-avatars { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a class="brand" href="../">
+        <span class="brand-mark" aria-hidden="true">청</span>
+        <span class="brand-text">후보자 평가 <small>교사용</small></span>
+      </a>
+      <nav class="tabs" aria-label="페이지 이동">
+        <a class="btn small outline teacher-top-link" href="../">학생용 페이지 열기</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap" id="app">
+    <div class="hero-note" style="margin-top:20px">
+      <span class="ico" aria-hidden="true">안내</span>
+      <div>
+        <strong>이 주소는 선생님만 보관하세요.</strong> 학생에게는 아래 <b>1. 수업 화면용 링크 · QR</b>을 보여 주세요.
+        학생용 페이지에는 이 화면으로 오는 링크가 없습니다.
+      </div>
+    </div>
+
+<div class="teacher-wrap">
+    <div class="section-head">
+      <div>
+        <h2>교사용 대시보드</h2>
+        <p>수집 방법을 정하고, 학생 응답을 실시간으로 모아 봅니다. 설정은 이 기기의 브라우저에만 저장됩니다.</p>
+      </div>
+      <div class="btn-row">
+        <button type="button" class="btn small outline" id="btnRefreshDash">새로고침</button>
+        <button type="button" class="btn small outline" id="btnDemo">샘플로 미리보기</button>
+      </div>
+    </div>
+    <div class="t-grid">
+
+      <section class="panel" id="panelQr">
+        <h3><span class="step">1</span> 수업 화면용 링크 · QR</h3>
+        <p class="desc">학생이 이 링크(QR)로 들어오면 <b>수집 설정이 함께 전달</b>되어 바로 제출할 수 있습니다. 설정을 바꾸면 아래 링크와 QR이 새로 만들어집니다.</p>
+        <div class="qr-row">
+          <div class="qr-box" id="qrBox" aria-label="수업 접속 QR 코드"></div>
+          <div class="link-box">
+            <div class="url" id="classLink">-</div>
+            <div class="btn-row" style="margin-top:8px">
+              <button type="button" class="btn small outline" id="btnCopyLink">링크 복사</button>
+              <button type="button" class="btn small primary" id="btnBigQr">QR 크게 보기 (수업 화면용)</button>
+            </div>
+            <p class="mini-note" style="margin-top:8px" id="qrNote"></p>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" id="panelCollect">
+        <h3><span class="step">2</span> 학생 응답 수집 방법</h3>
+        <p class="desc">기본값은 <b>‘연결 없음’</b>입니다. 학생들은 ‘내 평가 카드(텍스트·이미지)’로 제출합니다. 응답을 한곳에 모아 실시간 집계를 하려면 아래 중 하나를 고르세요.</p>
+        <div class="mode-list" id="modeList">
+          <label class="mode"><input type="radio" name="collectMode" value="none" checked><div><b>연결 없음 — 평가 카드 복사 · 이미지 저장</b><span>설정 없이 바로 사용. 학생이 카드를 리로스쿨·패들렛·단톡방에 올립니다. 이 기기에 남은 제출 기록은 대시보드에서 볼 수 있어요.</span></div></label>
+          <label class="mode"><input type="radio" name="collectMode" value="gas"><div><b>Google Apps Script 웹앱 — 실시간 취합 (권장 · 1분 설정)</b><span>구글 시트에 아래 코드를 붙여넣어 웹앱으로 배포한 뒤, 주소를 넣으면 됩니다. 학생 로그인 없이 익명 제출 + 실시간 집계 + CSV.</span></div></label>
+          <label class="mode"><input type="radio" name="collectMode" value="forms"><div><b>Google Forms — 이미 만든 폼이 있다면</b><span>폼 링크와 각 질문의 entry ID를 넣으면, 제출 시 학생 화면에서 폼으로 자동 전송됩니다. 집계는 폼 응답 시트의 CSV를 가져와 확인합니다.</span></div></label>
+          <label class="mode"><input type="radio" name="collectMode" value="rtdb"><div><b>Firebase Realtime Database URL</b><span>Firebase 프로젝트의 RTDB 주소(https://…firebaseio.com)를 넣습니다. 규칙이 열려 있어야 합니다.</span></div></label>
+        </div>
+
+        <div class="mode-detail" id="mode-none">
+          <p class="desc" style="margin-top:0">별도 설정이 필요 없습니다. <b>수업 QR을 그대로 띄우면</b> 학생들은 공보물을 읽고, 평가를 남기고, 평가 카드를 복사하거나 PNG로 저장해 제출합니다.</p>
+        </div>
+
+        <div class="mode-detail" id="mode-gas" hidden>
+          <ol class="steps">
+            <li><a href="https://sheet.new" target="_blank" rel="noopener">sheet.new</a> 로 새 구글 시트를 만듭니다.</li>
+            <li>상단 메뉴 <b>확장 프로그램 → Apps Script</b>를 엽니다.</li>
+            <li>기본 코드를 지우고 아래 코드를 <b>통째로 붙여넣고 저장</b>(💾)합니다.</li>
+            <li><b>배포 → 새 배포</b> → 유형(⚙) <b>웹 앱</b> → 실행 계정 <b>나</b> → 액세스 권한 <b>모든 사용자</b> → <b>배포</b> → 권한 승인.</li>
+            <li>나온 <b>웹 앱 URL(…/exec)</b>을 복사해 아래에 붙여넣고 <b>연결 테스트</b>를 누릅니다.</li>
+          </ol>
+          <div class="codebox">
+            <button type="button" class="btn small outline copy-btn" id="btnCopyGas">코드 복사</button>
+            <pre id="gasCode"></pre>
+          </div>
+          <label class="blk" for="iGasUrl">웹 앱 URL (…/exec)</label>
+          <input class="input" id="iGasUrl" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off" spellcheck="false">
+          <div class="btn-row" style="margin-top:10px">
+            <button type="button" class="btn small primary" id="btnTestGas">연결 테스트</button>
+            <span class="mini-note">메모: <b>코드를 고친 뒤에는</b> ‘배포 → 배포 관리 → 수정(연필) → 새 버전’으로 다시 배포해야 반영됩니다.</span>
+          </div>
+          <div class="status-line idle" id="gasStatus">아직 연결하지 않았습니다.</div>
+        </div>
+
+        <div class="mode-detail" id="mode-forms" hidden>
+          <ol class="steps">
+            <li>구글 폼에 질문 5개를 만듭니다: <b>① 이름/번호 ② 뽑고 싶은 대표(객관식: 후보 A~D) ③ 평가 기준(체크박스 6개, 위와 같은 문구) ④ 선택한 이유(단답/장문) ⑤ 마음에 들었던·우려되는 공약(장문)</b></li>
+            <li>폼 편집 화면의 <b>⋮ → ‘미리 채우기’</b>에서 각 질문에 아무 값이나 넣고 <b>링크 가져오기</b>를 누르면 주소에 <b>entry.123456=</b> 형태의 ID가 보입니다. 그 숫자를 아래에 옮겨 적습니다.</li>
+            <li>폼을 보낸 뒤 <b>응답 → 연결된 시트</b>에서 CSV로 내려받아, 대시보드의 <b>CSV 가져오기</b>로 올리면 집계됩니다.</li>
+          </ol>
+          <label class="blk" for="iFormUrl">구글 폼 주소 (…/viewform)</label>
+          <input class="input" id="iFormUrl" placeholder="https://docs.google.com/forms/d/e/…/viewform" autocomplete="off" spellcheck="false">
+          <div class="input-row" style="margin-top:8px">
+            <div style="flex:1 1 150px"><label class="blk" for="iFormEntryResp">① 이름/번호 entry</label><input class="input" id="iFormEntryResp" placeholder="예: 123456789" inputmode="numeric"></div>
+            <div style="flex:1 1 150px"><label class="blk" for="iFormEntryChoice">② 대표 entry</label><input class="input" id="iFormEntryChoice" placeholder="예: 987654321" inputmode="numeric"></div>
+            <div style="flex:1 1 150px"><label class="blk" for="iFormEntryCrit">③ 기준 entry</label><input class="input" id="iFormEntryCrit" placeholder="예: 111222333" inputmode="numeric"></div>
+            <div style="flex:1 1 150px"><label class="blk" for="iFormEntryReason">④ 이유 entry</label><input class="input" id="iFormEntryReason" placeholder="예: 444555666" inputmode="numeric"></div>
+            <div style="flex:1 1 150px"><label class="blk" for="iFormEntryPledge">⑤ 공약 entry</label><input class="input" id="iFormEntryPledge" placeholder="예: 777888999" inputmode="numeric"></div>
+          </div>
+          <p class="mini-note" style="margin-top:8px">후보 선택지는 폼에서 <b>‘후보 A’ ‘후보 B’ ‘후보 C’ ‘후보 D’</b>로 만들어 주세요. 기준 체크박스 문구는 앱의 기준 이름과 같게 맞추면 자동으로 집계됩니다.</p>
+          <div class="status-line idle" id="formsStatus"></div>
+        </div>
+
+        <div class="mode-detail" id="mode-rtdb" hidden>
+          <label class="blk" for="iRtdbUrl">Realtime Database URL</label>
+          <input class="input" id="iRtdbUrl" placeholder="https://my-project-default-rtdb.firebaseio.com" autocomplete="off" spellcheck="false">
+          <p class="mini-note" style="margin-top:8px">학생 제출은 <code>…/candidateEval/responses/{id}.json</code>에 쌓이고, 대시보드는 이 주소에서 읽습니다. 규칙 예시: <code>{"rules": {"candidateEval": {".read": true, ".write": true}}}</code> — 공개 주소이므로 수업용 데이터만 넣으세요.</p>
+          <div class="btn-row" style="margin-top:10px"><button type="button" class="btn small primary" id="btnTestRtdb">연결 테스트</button></div>
+          <div class="status-line idle" id="rtdbStatus">아직 연결하지 않았습니다.</div>
+        </div>
+
+        <div class="btn-row" style="margin-top:14px">
+          <button type="button" class="btn primary" id="btnSaveConfig">설정 저장 · 링크 새로 만들기</button>
+          <button type="button" class="btn small ghost" id="btnClearConfig">설정 지우기</button>
+          <span class="copy-toast" id="saveToast"></span>
+        </div>
+      </section>
+
+      <section class="panel" id="panelDash">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap">
+          <h3><span class="step">3</span> 응답 집계</h3>
+          <span class="mini-note" id="dashMeta"></span>
+        </div>
+        <div class="dash-avatars" id="dashAvatars" aria-label="후보 캐리커처"></div>
+        <div class="kpi-row" id="kpiRow"></div>
+        <div class="dash-cols">
+          <div>
+            <div class="block-label" style="--c: var(--primary)">후보별 득표</div>
+            <div class="bars" id="voteBars"></div>
+          </div>
+          <div>
+            <div class="block-label" style="--c: var(--primary)">평가 기준 순위 (응답자 비율)</div>
+            <div class="bars" id="critBars"></div>
+          </div>
+        </div>
+        <div style="margin-top:18px">
+          <div class="block-label" style="--c: var(--primary)">후보 × 평가 기준 (몇 명이 함께 골랐나)</div>
+          <div id="crossWrap"></div>
+        </div>
+        <div style="margin-top:20px">
+          <div class="block-label" style="--c: var(--primary)">서술형 응답 모음</div>
+          <div class="response-tools">
+            <input class="input" id="respSearch" placeholder="검색어 (예: 공약, 투명, 경력)">
+            <button type="button" class="btn small outline" id="btnExportCsv">CSV 내보내기</button>
+            <label class="btn small outline" style="margin:0">CSV 가져오기<input type="file" id="fileImportCsv" accept=".csv,text/csv" hidden></label>
+            <button type="button" class="btn small ghost" id="btnClearLocal">이 기기 기록 비우기</button>
+          </div>
+          <div class="filter-chips" id="filterChips"></div>
+          <div class="resp-list" id="respList"></div>
+        </div>
+      </section>
+
+    </div>
+  </div>
+  </main>
+
+  <footer class="foot">
+    <div class="wrap foot-inner">
+      <span>교사용 대시보드 · 블라인드 후보자 평가 웹앱</span>
+      <span><a href="../print.html" target="_blank" rel="noopener">인쇄용 활동지</a> · <a href="../">학생용 페이지</a></span>
+    </div>
+  </footer>
+
+  <div class="modal" id="qrModal" role="dialog" aria-modal="true" aria-labelledby="qrModalTitle" hidden>
+    <div class="modal-card">
+      <h3 id="qrModalTitle">휴대폰 카메라로 QR을 찍어 접속하세요</h3>
+      <div id="qrBig"></div>
+      <div class="url" id="qrBigUrl"></div>
+      <button type="button" class="btn primary" id="btnCloseModal">닫기</button>
+    </div>
+  </div>
+
+  <script src="../assets/qrcode.js?v=20261222d"></script>
+  <script src="../assets/candidates.js?v=20261222d"></script>
+  <script src="teacher.js?v=20261222d"></script>
+</body>
+</html>

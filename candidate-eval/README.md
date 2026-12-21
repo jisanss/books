@@ -6,7 +6,7 @@
 
 - 활동 페이지: https://jisanss.github.io/books/candidate-eval/
 - 인쇄용 활동지: https://jisanss.github.io/books/candidate-eval/print.html
-- 교사용 대시보드: https://jisanss.github.io/books/candidate-eval/?teacher=1
+- 교사용 대시보드: **별도 비공개 주소(추측할 수 없는 난수 경로)**로 분리되어 있습니다 — 선생님께만 공유하며 이 문서에는 적지 않습니다.
 
 > 배포 위치: `jisanss/books` 저장소 `gh-pages` 브랜치의 `candidate-eval/` 폴더 (새 저장소 생성 권한이 없어 서재 저장소 하위 폴더로 배포).
 
@@ -16,7 +16,7 @@
 | --- | --- |
 | 후보자 공보물 | 후보 A~D 카드(기본 정보·슬로건·걸어온 길·3대 공약·출마의 변)와 **나란히 비교** 표 전환 |
 | 내 생각 남기기 | 이름/번호(익명 선택) · 대표 1명 · 평가 기준(다중 선택 6개) · 이유 · 공약 한마디 → 제출 후 **내 평가 카드**(텍스트 복사 · PNG 저장) |
-| 교사용 (`?teacher=1`) | 수집 방법 설정(연결 없음 / Apps Script / Google Forms / Firebase RTDB), 수업 링크·QR, 응답 집계 대시보드, CSV |
+| 교사용 (비공개 주소) | 수집 방법 설정(연결 없음 / Apps Script / Google Forms / Firebase RTDB), 수업 링크·QR, 응답 집계 대시보드, CSV |
 
 ## 학생 응답 수집
 
@@ -33,15 +33,16 @@
 index.html            활동 페이지 (탭 1~3)
 print.html            인쇄용 공보물 + 활동지
 assets/candidates.js  마스킹된 후보 데이터 · 평가 기준 6개
-assets/app.js         앱 로직 (탭, 폼, 카드 PNG, 수집 어댑터, 대시보드, CSV)
+assets/app.js         학생용 앱 로직 (탭, 폼, 카드 PNG, 수집 어댑터)
 assets/styles.css     디자인 (반응형 · 인쇄)
-assets/qrcode.js      QR 생성 (qrcode-generator, MIT)
+assets/qrcode.js      QR 생성 (qrcode-generator, MIT) — 교사용 페이지에서 사용
 apps-script/Code.gs   구글 시트에 붙여넣는 Apps Script 웹앱 코드
 teacher-guide.md      교사용 설정·수업 진행 가이드
+(교사용 대시보드 페이지는 별도 비공개 경로에 있어 이 목록에 적지 않습니다.)
 ```
 
 ## 데이터 · 개인정보
 
 - 공보물 원본 이미지(9장)는 저장소에 올리지 않았습니다. 얼굴 사진은 사용하지 않습니다.
 - 이름·소속·지역 등 개인 특정 요소는 `[○○]` 마스킹되어 있습니다.
-- 제출 응답은 익명 선택 시 ‘익명’으로만 저장됩니다. 수업 링크를 아는 사람은 교사용 화면에 접근할 수 있으므로 공개 게시판에 링크를 올리지 마세요.
+- 제출 응답은 익명 선택 시 ‘익명’으로만 저장됩니다. 학생 페이지에는 교사용 대시보드로 가는 링크·버튼·주소 분기가 없고, 교사용은 추측할 수 없는 별도 비공개 주소로 분리되어 있습니다. 다만 GitHub Pages 공개 저장소 특성상 저장소 파일 자체는 누구나 볼 수 있으므로, 주소는 공개 게시판에 올리지 말고 즐겨찾기에만 보관하세요.
