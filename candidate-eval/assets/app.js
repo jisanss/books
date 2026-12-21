@@ -125,9 +125,18 @@
             </ul>
           </div>
           <div>
-            <div class="block-label">3대 공약 (요약)</div>
+            <div class="block-label">3대 공약 (요약 · 누르면 상세 설명)</div>
             <ol class="pledge-list">
-              ${c.pledges.map(p => `<li class="pledge"><span class="pledge-num">${p.n}</span><span><span class="pledge-title">${esc(p.summary || c.summary[p.n - 1] || p.title)}</span></span></li>`).join('')}
+              ${c.pledges.map(p => `<li>
+                <details class="pledge-item">
+                  <summary>
+                    <span class="pledge-num">${p.n}</span>
+                    <span class="pledge-title">${esc(p.summary || c.summary[p.n - 1] || p.title)}</span>
+                    <span class="pledge-hint" aria-hidden="true"><span class="when-closed">펼쳐보기 ▾</span><span class="when-open">접기 ▴</span></span>
+                  </summary>
+                  <div class="pledge-detail-wrap"><p class="pledge-detail">${esc(p.detail)}</p></div>
+                </details>
+              </li>`).join('')}
             </ol>
           </div>
           <details class="bio">
@@ -161,6 +170,34 @@
           <tr><th class="rowhead" scope="row">한 줄 요약</th>${CANDIDATES.map(c => `<td>${c.summary.map(s => '· ' + esc(s)).join('<br>')}</td>`).join('')}</tr>
         </tbody>
       </table>`;
+  }
+
+  /* 공약 상세 펼침 — <details>의 기본 토글 대신 높이를 부드럽게 애니메이션 */
+  function togglePledgeDetail(d) {
+    if (d.dataset.animating === '1') return;
+    const wrap = d.querySelector('.pledge-detail-wrap');
+    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!wrap || reduce || typeof wrap.animate !== 'function') { d.open = !d.open; return; }
+    d.dataset.animating = '1';
+    const done = () => { delete d.dataset.animating; };
+    if (!d.open) {
+      d.open = true;
+      const h = wrap.scrollHeight;
+      const anim = wrap.animate(
+        [{ height: '0px', opacity: 0 }, { height: h + 'px', opacity: 1 }],
+        { duration: 240, easing: 'cubic-bezier(.2, .7, .3, 1)' }
+      );
+      anim.onfinish = done;
+      anim.oncancel = done;
+    } else {
+      const h = wrap.scrollHeight;
+      const anim = wrap.animate(
+        [{ height: h + 'px', opacity: 1 }, { height: '0px', opacity: 0 }],
+        { duration: 180, easing: 'ease-in' }
+      );
+      anim.onfinish = () => { d.open = false; done(); };
+      anim.oncancel = () => { d.open = false; done(); };
+    }
   }
 
   let viewMode = 'cards';
@@ -1079,6 +1116,14 @@ function doPost(e) {
     $('#btnGoForm').addEventListener('click', () => showTab('form'));
     $('#segCards').addEventListener('click', () => setCandView('cards'));
     $('#segTable').addEventListener('click', () => setCandView('table'));
+    // 카드의 공약 항목을 누르면 상세 설명 펼침·접기 (이벤트 위임)
+    $('#candCards').addEventListener('click', (e) => {
+      const summary = e.target && e.target.closest ? e.target.closest('summary') : null;
+      const details = summary && summary.parentElement;
+      if (!details || !details.matches('details.pledge-item')) return;
+      e.preventDefault();
+      togglePledgeDetail(details);
+    });
     $('#evalForm').addEventListener('submit', handleSubmit);
     $('#btnCopyResult').addEventListener('click', async () => { if (lastResult) { await copyText(resultText(lastResult)); flashBtn('#btnCopyResult', '복사됨 ✓'); } });
     $('#btnSavePng').addEventListener('click', saveResultPng);
